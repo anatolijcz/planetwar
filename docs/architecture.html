@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PlanetWar architecture</title>
+<meta name="claude:search" content="Technical architecture guide for PlanetWar, a browser artillery game on round planets. Explains the modules, the game loop, LAN networking with a relay server, snapshot compression, deformable terrain grids, the computer players and the fog of war. Dark space-themed page with screenshots and hand-drawn SVG diagrams, like an engineering design document.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#070a16;--bg2:#0d1226;--line:#26304f;--ink:#dfe5f5;--dim:#9aa5c4;--sun:#ffd27a;--hot:#ff7a3c;--ice:#8fb4ff;--rock:#b88a5a;--ok:#5fd18b}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Sora,Inter,sans-serif;line-height:1.1;margin:0}
+h1{font-size:clamp(34px,5vw,52px);color:#fff}
+h2{font-size:clamp(26px,3.4vw,38px);color:#fff;margin-bottom:14px}
+h3{font-size:20px;color:var(--sun);margin:30px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+a{color:var(--sun)}
+code{font:14px 'JetBrains Mono',Consolas,monospace;color:var(--sun);overflow-wrap:anywhere}
+pre{overflow-x:auto;background:#050710;border:1px solid var(--line);padding:12px 14px;font:13px/1.5 'JetBrains Mono',Consolas,monospace;color:#cfd8ef;margin:10px 0 16px}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+.alt{background:var(--bg2);border-block:1px solid var(--line)}
+header.band{padding-top:clamp(24px,3vw,44px);background:radial-gradient(ellipse at 18% 0%,#3a2a12 0%,transparent 55%),var(--bg)}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,44px);align-items:center}
+.hero p.lead{font-size:18px;color:var(--ink);margin-top:16px}
+.facts{display:flex;flex-wrap:wrap;gap:10px 26px;margin-top:20px}
+.facts div{font-size:14px;color:var(--dim)}
+.facts b{display:block;font:700 26px Sora,sans-serif;color:var(--sun)}
+img{max-width:100%;height:auto;display:block;border:1px solid var(--line)}
+figure{margin:18px 0 26px}
+figcaption{font-size:14px;color:var(--dim);margin-top:8px;max-width:80ch}
+.diag{overflow-x:auto;background:#050710;border:1px solid var(--line);padding:10px}
+.diag svg{display:block;width:100%;height:auto;min-width:640px;color:var(--ink)}
+nav.scroll{position:sticky;top:0;z-index:5;display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:rgba(7,10,22,.94);border-bottom:1px solid var(--line)}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);padding:8px 12px;border:1px solid var(--line);font-size:14px}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--sun);color:var(--sun);outline:none}
+@media(max-width:900px){nav.scroll{position:static}.hero{grid-template-columns:minmax(0,1fr)}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(18px,3vw,40px)}
+@media(max-width:800px){.two{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 18px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600}
+td:first-child{color:var(--sun);white-space:nowrap}
+.scroll{overflow-x:auto}
+.bars{margin:10px 0 20px}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 6em;gap:10px;align-items:center;margin:6px 0;font-size:14px}
+.bar span:first-child{color:var(--dim)}
+.bar i{display:block;height:16px;background:var(--line)}
+.bar i.hot{background:var(--hot)}.bar i.ok{background:var(--ok)}.bar i.ice{background:var(--ice)}
+.bar b{font-weight:600;text-align:right}
+.note{border-left:3px solid var(--sun);padding:6px 14px;background:#11172e;margin:14px 0 18px;max-width:80ch}
+ul{margin:0 0 14px;padding-left:22px;max-width:78ch}li{margin:4px 0}
+footer{color:var(--dim);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--dim)}.stack td:empty{display:none}.bar{grid-template-columns:minmax(0,1fr) 5em}.bar i{grid-column:1/-1;grid-row:2}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="in hero">
+  <div>
+   <h1>PlanetWar architecture</h1>
+   <p class="lead">An artillery game on round, fully destructible planets, written as plain browser JavaScript with a canvas, no framework and no build step. One browser per game, the host, runs the whole simulation. Other PCs only draw what it sends and send back their key presses.</p>
+   <div class="facts">
+    <div><b>~4,500</b>lines of JS in 12 files</div>
+    <div><b>120 Hz</b>fixed physics step</div>
+    <div><b>20/s</b>snapshots to clients</div>
+    <div><b>1 u = 1 cell</b>terrain grid</div>
+   </div>
+  </div>
+  <figure style="margin:0">
+   <img src="img/overview.jpg" alt="Game view: a large sun with flares at the top, four small planets and one ringed planet in space, team health bars top left, weapon icons along the top." width="800" height="475">
+   <figcaption>A bot game: five planets around a sun. Weapon bar on top, team health bars top left.</figcaption>
+  </figure>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#modules">Modules</a><a href="#loop">Game loop</a><a href="#network">Network</a><a href="#compression">Compression</a><a href="#terrain">Terrain</a><a href="#bots">Bots</a><a href="#fog">Fog of war</a><a href="#numbers">Numbers</a>
+</nav>
+
+<!-- ================= MODULES ================= -->
+<section class="band" id="modules">
+ <div class="in">
+  <h2>Modules are plain scripts that share globals</h2>
+  <p><code>index.html</code> loads the scripts in a fixed order. Each one defines one global object (<code>CFG</code>, <code>Snd</code>, <code>World</code>, <code>Ents</code>, <code>Render</code>, <code>Fog</code>, <code>Net</code>, <code>Chat</code>, <code>Bot</code>) or a set of functions, and later files use what earlier ones defined. There are no imports and no bundler: editing a file and reloading the page is the whole workflow. <code>server.js</code> is the only Node file; it serves these files and relays WebSocket messages.</p>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 400" role="img" aria-label="Module map: config feeds everything; main drives entity, world, render, net, bot; net wraps world and sound; server relays between browsers.">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker>
+    <marker id="arS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#ffd27a"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <text x="20" y="26" fill="#9aa5c4">Browser (every PC, same files)</text>
+     <rect x="14" y="36" width="760" height="350" fill="none" stroke="#26304f" stroke-dasharray="5 4"/>
+     <!-- config -->
+     <rect x="30" y="56" width="728" height="34" fill="#11172e" stroke="#26304f"/>
+     <text x="394" y="78" text-anchor="middle"><tspan fill="#ffd27a" font-weight="600">config.js</tspan> CFG: weapons, classes, planets, hazards, all tuning numbers (read by every module)</text>
+     <!-- main -->
+     <rect x="300" y="122" width="190" height="62" fill="#1d1608" stroke="#ffd27a"/>
+     <text x="395" y="146" text-anchor="middle" fill="#ffd27a" font-weight="600">main.js  G</text>
+     <text x="395" y="166" text-anchor="middle" font-size="12">menu, keys, turns, loop</text>
+     <!-- row -->
+     <rect x="40" y="240" width="140" height="58" fill="#11172e" stroke="#26304f"/><text x="110" y="263" text-anchor="middle" font-weight="600">world.js</text><text x="110" y="282" text-anchor="middle" font-size="12">planet grids, gravity</text>
+     <rect x="200" y="240" width="140" height="58" fill="#11172e" stroke="#26304f"/><text x="270" y="263" text-anchor="middle" font-weight="600">entity.js</text><text x="270" y="282" text-anchor="middle" font-size="12">Ents: cars, shots…</text>
+     <rect x="360" y="240" width="140" height="58" fill="#11172e" stroke="#26304f"/><text x="430" y="263" text-anchor="middle" font-weight="600">render.js</text><text x="430" y="282" text-anchor="middle" font-size="12">canvas, camera, HUD</text>
+     <rect x="520" y="240" width="110" height="58" fill="#11172e" stroke="#26304f"/><text x="575" y="263" text-anchor="middle" font-weight="600">bot.js</text><text x="575" y="282" text-anchor="middle" font-size="12">virtual keys</text>
+     <rect x="645" y="240" width="115" height="58" fill="#11172e" stroke="#8fb4ff"/><text x="702" y="263" text-anchor="middle" font-weight="600" fill="#8fb4ff">net.js</text><text x="702" y="282" text-anchor="middle" font-size="12">snapshots, events</text>
+     <rect x="40" y="326" width="140" height="44" fill="#11172e" stroke="#26304f"/><text x="110" y="353" text-anchor="middle"><tspan font-weight="600">sound.js</tspan> Snd</text>
+     <rect x="200" y="326" width="140" height="44" fill="#11172e" stroke="#26304f"/><text x="270" y="353" text-anchor="middle"><tspan font-weight="600">chat.js</tspan> Chat</text>
+     <rect x="360" y="326" width="140" height="44" fill="#11172e" stroke="#26304f"/><text x="430" y="353" text-anchor="middle"><tspan font-weight="600">help.js</tspan> overlay</text>
+     <rect x="520" y="326" width="110" height="44" fill="#11172e" stroke="#5fd18b"/><text x="575" y="353" text-anchor="middle" fill="#5fd18b"><tspan font-weight="600">fog.js</tspan> Fog</text>
+     <!-- arrows from main -->
+     <g stroke="currentColor" fill="none" stroke-width="1.3">
+      <path d="M330 184 L120 238" marker-end="url(#ar)"/><path d="M370 184 L280 238" marker-end="url(#ar)"/><path d="M420 184 L430 238" marker-end="url(#ar)"/><path d="M460 184 L565 238" marker-end="url(#ar)"/><path d="M480 184 L690 238" marker-end="url(#ar)"/>
+     </g>
+     <text x="196" y="206" font-size="12" fill="#9aa5c4">step</text><text x="548" y="210" font-size="12" fill="#9aa5c4">think</text><text x="440" y="214" font-size="12" fill="#9aa5c4">draw</text>
+     <!-- net wraps world -->
+     <path d="M702 300 C702 320 640 318 186 300" stroke="#8fb4ff" fill="none" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ar)" style="color:#8fb4ff"/>
+     <text x="560" y="328" font-size="12" fill="#8fb4ff">wraps carve, fill… + Snd</text>
+     <!-- server -->
+     <rect x="810" y="200" width="170" height="100" fill="#11172e" stroke="#ffd27a"/>
+     <text x="895" y="228" text-anchor="middle" font-weight="600" fill="#ffd27a">server.js (Node)</text>
+     <text x="895" y="250" text-anchor="middle" font-size="12">serves files</text>
+     <text x="895" y="268" text-anchor="middle" font-size="12">rooms + WebSocket relay</text>
+     <text x="895" y="286" text-anchor="middle" font-size="12">deflate once per msg</text>
+     <path d="M762 262 L806 262" stroke="#ffd27a" stroke-width="1.6" marker-end="url(#arS)" marker-start="url(#arS)"/>
+     <text x="785" y="252" text-anchor="middle" font-size="12" fill="#ffd27a">ws</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>Who calls whom. <code>main.js</code> owns the game state <code>G</code> and the loop; <code>net.js</code> replaces a few <code>World</code> and <code>Snd</code> functions with wrappers so that terrain changes and sounds on the host are also sent to the clients.</figcaption>
+  </figure>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>File</th><th>Lines</th><th>Holds</th></tr></thead>
+   <tbody>
+    <tr><td>config.js</td><td>227</td><td>All tuning: weapons (blast, damage, special flags), car classes, planet and hazard ranges, event chances, network rate limits.</td></tr>
+    <tr><td>world.js</td><td>478</td><td>Planet generation, the rock grids, painting them to canvases, gravity, hardness, carve / fill / smooth, loose-rock detection.</td></tr>
+    <tr><td>entity.js</td><td>774</td><td>Everything that moves: car physics (drive, lift engine, falling), shots and their specials, mines, fire, lava, volcanoes, ore, solar storm blobs, explosions.</td></tr>
+    <tr><td>main.js</td><td>877</td><td>Menu and lobby, keyboard and mouse, turn order and real-time scheduling, game modes, random events, the frame loop.</td></tr>
+    <tr><td>render.js</td><td>727</td><td>Camera (follow, fit, zoom, pan), starfield, stars and black holes, planet canvases, entities, HUD, F3 debug lines.</td></tr>
+    <tr><td>net.js</td><td>312</td><td>WebSocket client, lobby, snapshot encode / decode, client playback clock, event and sound wrappers.</td></tr>
+    <tr><td>bot.js</td><td>428</td><td>Computer players: shot search in a copy of the flight physics, scoring, aim error per level, lift-engine flights.</td></tr>
+    <tr><td>fog.js</td><td>207</td><td>Fog of war: eyes and line of sight per side, planet discovery, tile map and terrain memory, ghosts, what bots may know.</td></tr>
+    <tr><td>server.js</td><td>149</td><td>HTTP for the game files, hand-written WebSocket framing, rooms, relay, permessage-deflate.</td></tr>
+    <tr><td>sound / chat / help</td><td>106 / 55 / 126</td><td>Synthesised WebAudio sounds, chat box, help overlay with weapon pictures.</td></tr>
+   </tbody>
+  </table>
+  </div>
+ </div>
+</section>
+
+<!-- ================= LOOP ================= -->
+<section class="band alt" id="loop">
+ <div class="in">
+  <h2>One fixed 1/120 s step drives the whole simulation</h2>
+  <div class="two">
+   <div>
+    <p>Each animation frame adds the real elapsed time (capped at 0.1 s) to an accumulator and runs <code>update(1/120)</code> as many times as fit. Physics therefore runs at the same rate on a 60 Hz and a 240 Hz monitor, and a slow frame catches up instead of making shots fly differently.</p>
+    <p>The game state is split in two. <code>G</code> holds the match: mode, scores, game time <code>gt</code>, and the list of <b>actors</b> <code>G.acts</code>. An actor is one player's turn in progress: which car, aim power, timers, state (<code>aim → fly → wait</code>, or <code>laser</code>). In turn-based modes there is one actor; in real-time mode every player has one, and <code>loadAct(i)</code> copies actor <i>i</i> into <code>G</code> so the same turn code serves all of them.</p>
+    <p><code>Ents</code> holds the world's moving things as flat arrays of plain objects: <code>cars, shots, mines, fires, lava, flows, booms, beacons, ore, vaults, falls</code>. Plain objects matter: the host can <code>JSON.stringify</code> them straight into a snapshot.</p>
+   </div>
+   <figure style="margin-top:0">
+    <div class="diag">
+    <svg viewBox="0 0 520 380" role="img" aria-label="Frame loop: requestAnimationFrame calls frame2, which runs update at 1/120 s steps on the host, or only plays snapshots on a client, then draws.">
+     <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+     <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+      <rect x="170" y="14" width="180" height="36" fill="#11172e" stroke="#26304f"/><text x="260" y="37" text-anchor="middle">requestAnimationFrame</text>
+      <path d="M260 50 V72" stroke="currentColor" marker-end="url(#a2)"/>
+      <rect x="150" y="74" width="220" height="36" fill="#11172e" stroke="#26304f"/><text x="260" y="97" text-anchor="middle">frame2: acc += real dt</text>
+      <path d="M200 110 L110 140" stroke="currentColor" marker-end="url(#a2)"/><path d="M320 110 L410 140" stroke="currentColor" marker-end="url(#a2)"/>
+      <text x="120" y="126" font-size="12" fill="#ffd27a">host / offline</text><text x="350" y="126" font-size="12" fill="#8fb4ff">client</text>
+      <rect x="14" y="142" width="226" height="174" fill="#1d1608" stroke="#ffd27a"/>
+      <text x="127" y="164" text-anchor="middle" fill="#ffd27a" font-weight="600">while acc ≥ 1/120: update</text>
+      <text x="28" y="188" font-size="12">for each actor: load, bot keys, input</text>
+      <text x="28" y="208" font-size="12">cars: drive, lift, gravity, heat</text>
+      <text x="28" y="228" font-size="12">shots, mines, fire, lava, volcano</text>
+      <text x="28" y="248" font-size="12">solar storm, beacons, falling rock, ore</text>
+      <text x="28" y="268" font-size="12">for each actor: turn state machine</text>
+      <text x="28" y="288" font-size="12">turn order / real-time next car</text>
+      <text x="28" y="306" font-size="12" fill="#8fb4ff">every 50 ms: Net.snap()</text>
+      <rect x="282" y="142" width="226" height="110" fill="#0d1630" stroke="#8fb4ff"/>
+      <text x="395" y="164" text-anchor="middle" fill="#8fb4ff" font-weight="600">Net.tick: no physics</text>
+      <text x="296" y="188" font-size="12">apply snapshots and events</text>
+      <text x="296" y="208" font-size="12">due at host time − delay</text>
+      <text x="296" y="228" font-size="12">lerp cars + shots between two</text>
+      <path d="M127 316 V338 H250" stroke="currentColor" fill="none" marker-end="url(#a2)"/><path d="M395 252 V338 H270" stroke="currentColor" fill="none" marker-end="url(#a2)"/>
+      <rect x="200" y="330" width="120" height="36" fill="#11172e" stroke="#26304f"/><text x="260" y="353" text-anchor="middle">Render.draw</text>
+     </g>
+    </svg>
+    </div>
+    <figcaption>The host simulates; a client only plays back what arrived and draws it.</figcaption>
+   </figure>
+  </div>
+  <p>Random events (meteor showers, earthquakes, solar storms) roll once per round. The world is generated from a single 32-bit seed: <code>Net.seeded(seed, fn)</code> temporarily swaps <code>Math.random</code> for a small hash generator, so every PC builds identical planets, hills, ore and magma systems without any of it being sent.</p>
+ </div>
+</section>
+
+<!-- ================= NETWORK ================= -->
+<section class="band" id="network">
+ <div class="in">
+  <h2>Network: the host simulates, the server only relays</h2>
+  <p>The game is <b>host-authoritative</b>. The player who opens a game runs the only real simulation in their browser. <code>server.js</code> never looks inside game messages: it keeps rooms (one per hosted game, up to 32 PCs each), and forwards every message from one PC to all the others in the same room. Running the server on any PC in the LAN is enough; the host's browser does the game work.</p>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 330" role="img" aria-label="Network topology: host browser sends snapshots, terrain events and sounds through the relay server to clients; clients send key presses back through the server to the host.">
+    <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#ffd27a"/></marker>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#8fb4ff"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <rect x="20" y="70" width="230" height="190" fill="#1d1608" stroke="#ffd27a"/>
+     <text x="135" y="96" text-anchor="middle" font-weight="600" fill="#ffd27a">Host browser</text>
+     <text x="36" y="122" font-size="12">full simulation, 120 Hz</text>
+     <text x="36" y="142" font-size="12">applies remote keys to the</text>
+     <text x="36" y="160" font-size="12">actor that PC owns</text>
+     <text x="36" y="186" font-size="12">bots think here</text>
+     <text x="36" y="212" font-size="12">evLog: every terrain event</text>
+     <text x="36" y="230" font-size="12">so far (late joiners)</text>
+     <rect x="395" y="90" width="210" height="150" fill="#11172e" stroke="#26304f"/>
+     <text x="500" y="116" text-anchor="middle" font-weight="600">server.js relay</text>
+     <text x="410" y="142" font-size="12">rooms, ids, peers list</text>
+     <text x="410" y="162" font-size="12">copy msg to others in room</text>
+     <text x="410" y="182" font-size="12">big msg: deflate once,</text>
+     <text x="410" y="200" font-size="12">same bytes to every PC</text>
+     <text x="410" y="222" font-size="12">no game logic</text>
+     <g>
+      <rect x="760" y="30" width="220" height="62" fill="#0d1630" stroke="#8fb4ff"/><text x="870" y="56" text-anchor="middle" font-weight="600" fill="#8fb4ff">Client PC 2</text><text x="870" y="76" text-anchor="middle" font-size="12">draws, sends keys</text>
+      <rect x="760" y="134" width="220" height="62" fill="#0d1630" stroke="#8fb4ff"/><text x="870" y="160" text-anchor="middle" font-weight="600" fill="#8fb4ff">Client PC 3</text><text x="870" y="180" text-anchor="middle" font-size="12">draws, sends keys</text>
+      <rect x="760" y="238" width="220" height="62" fill="#0d1630" stroke="#8fb4ff"/><text x="870" y="264" text-anchor="middle" font-weight="600" fill="#8fb4ff">… up to 32 PCs</text><text x="870" y="284" text-anchor="middle" font-size="12">or watchers</text>
+     </g>
+     <path d="M250 135 H390" stroke="#ffd27a" stroke-width="2" marker-end="url(#a3)"/>
+     <text x="320" y="110" text-anchor="middle" font-size="12" fill="#ffd27a">snap 20/s, ev, snd,</text><text x="320" y="126" text-anchor="middle" font-size="12" fill="#ffd27a">say (chat), lobby</text>
+     <path d="M390 205 H254" stroke="#8fb4ff" stroke-width="2" marker-end="url(#a4)"/>
+     <text x="320" y="226" text-anchor="middle" font-size="12" fill="#8fb4ff">kd / ku keys, pick,</text><text x="320" y="242" text-anchor="middle" font-size="12" fill="#8fb4ff">car, tgt, chat</text>
+     <path d="M605 130 L756 62" stroke="#ffd27a" stroke-width="2" marker-end="url(#a3)"/>
+     <path d="M605 160 L756 162" stroke="#ffd27a" stroke-width="2" marker-end="url(#a3)"/>
+     <path d="M605 190 L756 262" stroke="#ffd27a" stroke-width="2" marker-end="url(#a3)"/>
+     <path d="M756 82 L609 146" stroke="#8fb4ff" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#a4)"/>
+     <text x="500" y="268" text-anchor="middle" font-size="12" fill="#9aa5c4">all over TCP (WebSocket)</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>Message flow. Orange: host to everyone. Blue dashed: a client's input, which only the host acts on (messages also reach the other clients, which ignore them).</figcaption>
+  </figure>
+
+  <h3>What travels, and how often</h3>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>Message</th><th>Direction</th><th>When</th><th>Content</th></tr></thead>
+   <tbody>
+    <tr><td>start</td><td>host → all</td><td>game start, or one PC joining mid-game</td><td>Seed, options, owners of each team, bots; for a late joiner also the whole terrain event log <code>ev</code>.</td></tr>
+    <tr><td>snap</td><td>host → all</td><td>every 50 ms (20/s)</td><td>Game state <code>g</code> (turn state, scores, timers), entity lists <code>e</code> (delta-encoded, see below), falling rock positions, screen shake.</td></tr>
+    <tr><td>ev</td><td>host → all</td><td>each terrain change</td><td>Name and arguments of <code>carve, smooth, fill, detach, settle, addHaz, flare</code>. Clients run the same function on their own grids.</td></tr>
+    <tr><td>snd</td><td>host → all</td><td>each sound</td><td>Sound name and position; clients play it locally.</td></tr>
+    <tr><td>kd / ku</td><td>client → host</td><td>key down / up</td><td>One key. The host keeps <code>rkeys[pc][key]</code> and runs that PC's actor with those keys held.</td></tr>
+    <tr><td>pick, car, tgt</td><td>client → host</td><td>clicks</td><td>Weapon icon, switch to own car, homing target point.</td></tr>
+    <tr><td>chat / say</td><td>client → host → all</td><td>Enter in chat</td><td>The host stamps the sender's name and team colour, so names cannot be faked.</td></tr>
+   </tbody>
+  </table>
+  </div>
+
+  <h3>No dead reckoning on the client: buffered interpolation instead</h3>
+  <p>A client never predicts or extrapolates. It does not run physics at all, so it can never disagree with the host. Instead it shows the game slightly in the past and <b>interpolates</b> between two real snapshots it already has. Every message from the host carries the host clock <code>ht</code>; the client keeps the trip times of recent messages and decides how far behind to play:</p>
+  <pre>delay = fastest recent trip  +  p90 jitter (max 250 ms)  +  one snapshot gap (50 ms)  +  12 ms
+// re-judged 4×/s, eased in by 8 % per frame: a hiccup is forgotten in ~4 s, the picture never jumps</pre>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 200" role="img" aria-label="Client timeline: snapshots arrive with jitter; the client plays at host time minus a delay, always between two snapshots it already holds, and lerps car and shot positions between them.">
+    <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <line x1="40" y1="70" x2="960" y2="70" stroke="#26304f" stroke-width="2"/>
+     <text x="40" y="40" fill="#9aa5c4">snapshots in the client queue (host time)</text>
+     <g fill="#ffd27a"><circle cx="160" cy="70" r="7"/><circle cx="310" cy="70" r="7"/><circle cx="460" cy="70" r="7"/><circle cx="610" cy="70" r="7"/><circle cx="760" cy="70" r="7"/></g>
+     <circle cx="910" cy="70" r="7" fill="none" stroke="#ffd27a" stroke-dasharray="3 2"/>
+     <text x="910" y="100" text-anchor="middle" font-size="12" fill="#9aa5c4">not here yet</text>
+     <g font-size="12" text-anchor="middle"><text x="160" y="100">a</text><text x="310" y="100">b</text></g>
+     <line x1="235" y1="50" x2="235" y2="150" stroke="#8fb4ff" stroke-width="2.5"/>
+     <text x="235" y="170" text-anchor="middle" fill="#8fb4ff" font-weight="600">play point = now − delay</text>
+     <text x="235" y="188" text-anchor="middle" font-size="12" fill="#8fb4ff">pos = a + (b − a) · k</text>
+     <line x1="760" y1="50" x2="760" y2="150" stroke="#9aa5c4" stroke-dasharray="4 3"/>
+     <text x="760" y="170" text-anchor="middle" fill="#9aa5c4">newest arrived</text>
+     <path d="M740 130 H255" stroke="currentColor" marker-end="url(#a5)"/>
+     <text x="500" y="122" text-anchor="middle" font-size="12">buffer: trip time + jitter + one gap</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>Queued messages (snapshots, terrain events, sounds) are applied in host-time order once the play point passes them; between two snapshots only car and shot positions are blended. If the queue runs dry, the picture holds still and the F3 counter <code>starved</code> goes up.</figcaption>
+  </figure>
+  <p>The cost is latency for the client's own car: a key press travels to the host and the result comes back through the buffer, at least one snapshot gap plus two network trips. For an artillery game, where most actions are aiming and charging, that was judged better than prediction errors and snapping.</p>
+
+  <div class="two">
+   <figure style="margin:0">
+    <img src="img/lobby.jpg" alt="Network lobby menu: game name P0, two sides Alpha and Bravo with players P1 and P2, buttons to add easy, medium or hard bots, a status line saying 2 PCs connected." width="800" height="475" loading="lazy">
+    <figcaption>Host lobby. The host picks the options and adds bots; each client picks its own side, name and car classes. The join list shows each open game with its player names.</figcaption>
+   </figure>
+   <figure style="margin:0">
+    <img src="img/f3.jpg" alt="Game in real-time mode with six players and green F3 debug lines in the bottom right corner showing fps, messages per second, snapshot size and entity counts." width="800" height="475" loading="lazy">
+    <figcaption>F3 on the host: 198 fps, 19 snapshots/s of 2.1 kB built in 0.2 ms, 29.8 kB/s sent. The client's F3 in the same game read <code>snap 19/s  worst gap 55 ms  parse 0.1 ms  min buffer 10 ms  starved 0 fr</code>.</figcaption>
+   </figure>
+  </div>
+
+  <h3>Joining, leaving, reconnecting</h3>
+  <ul>
+   <li><b>Late join.</b> A PC that enters a running game gets <code>start</code> with the seed and the full terrain event log, replays every carve and fill, then receives a full (non-delta) snapshot. It can take over a team whose owner left.</li>
+   <li><b>Dropped PC.</b> The server reports the new peer list; the host marks that PC's team as away and skips its turns, and lets go of any keys it was holding.</li>
+   <li><b>Wi-Fi loss.</b> A client that loses its socket mid-game retries every 2 s and rejoins the same room by name.</li>
+   <li><b>Host leaves.</b> The room closes; everyone is sent back to the game list.</li>
+  </ul>
+ </div>
+</section>
+
+<!-- ================= COMPRESSION ================= -->
+<section class="band alt" id="compression">
+ <div class="in">
+  <h2>Compression: six layers took traffic down by 7–8×</h2>
+  <p>A 32-player real-time stress test with clusters, napalm and volcanoes first showed 114 Mbit/s leaving the server, and 215 Mbit/s once a host-side slowdown was fixed and snapshots went out at the full rate. The fixes below, applied together, brought the same test to 29 Mbit/s. They work at different levels, from what the game stores to how bytes go on the wire.</p>
+  <div class="bars" role="img" aria-label="Server output in Mbit per second: 32 players before 215, after 29; 100 players before 304, after 130.">
+   <div class="bar"><span>32 players, before</span><i class="hot" style="width:70.7%"></i><b>215 Mbit/s</b></div>
+   <div class="bar"><span>32 players, after</span><i class="ok" style="width:9.5%"></i><b>29 Mbit/s</b></div>
+   <div class="bar"><span>100 players, before</span><i class="hot" style="width:100%"></i><b>304 Mbit/s</b></div>
+   <div class="bar"><span>100 players, after</span><i class="ok" style="width:42.8%"></i><b>130 Mbit/s</b></div>
+  </div>
+  <div class="two">
+   <div>
+    <h3>1. Less to say</h3>
+    <ul>
+     <li><b>Birth time, not age.</b> Fire and lava store <code>b = G.gt</code> at birth instead of a timer counting down. Their JSON stops changing every frame, so delta encoding can skip them (lava went from 19 kB to 0.7 kB per snapshot).</li>
+     <li><b>Shot max age 40 s.</b> Shots stuck in orbit no longer pile up forever.</li>
+     <li><b>20 snapshots/s</b> instead of every frame; the client's interpolation hides the difference.</li>
+    </ul>
+    <h3>2. Smaller numbers and names</h3>
+    <ul>
+     <li>A JSON replacer drops back links (<code>src</code>, <code>car</code>), input fields and <code>dead:false</code>, rounds speeds to integers and other numbers to 2 decimals, actor timers to 0.1 s.</li>
+     <li><b>Weapon registry.</b> A shot used to embed its whole weapon object; now it sends <code>"#7"</code>, an index into a list every PC builds from <code>CFG</code>.</li>
+    </ul>
+    <h3>3. Delta encoding of lists</h3>
+    <p>The host keeps each entity's JSON string from the previous snapshot and walks old and new lists together:</p>
+    <pre>"shots":[0,0,-2,0,{"x":812.4,"y":-33.1,…},0]
+ 0      = same as the next old item
+ -n     = skip n old items (they are gone)
+ object = new or changed item, takes the old one's place</pre>
+    <p>Every 300th snapshot (~15 s) and every join gets a full one. TCP loses nothing, so the client can always rebuild the list from its previous copy. The same coding covers the actor list (turn state per player).</p>
+   </div>
+   <div>
+    <h3>4. permessage-deflate, packed once</h3>
+    <p>Browsers support WebSocket compression natively. <code>server.js</code> accepts it with <code>no_context_takeover</code> on both sides, which means each message is packed on its own. That is a little less tight than a shared window, but it lets the server <b>deflate each big message once</b> and write the very same bytes to every PC, instead of running zlib 32 times. Small messages (under 200 bytes) go unpacked.</p>
+    <pre>zip   = deflateRaw(level 3, Z_SYNC_FLUSH), drop the 4-byte tail
+unzip = inflateRaw(msg + 00 00 FF FF, finishFlush: Z_SYNC_FLUSH)</pre>
+    <h3>5. Bots share a time budget</h3>
+    <p>With many bots in real time, each one thinking for its own few ms per frame dropped the host to 10 fps, and every slow frame made snapshots bigger. Now all bots together get 6 ms per frame (<code>Bot.until</code>). The host stays near 100 fps with 32 players.</p>
+    <h3>6. Seeds and events instead of state</h3>
+    <p>Planets are never sent: the seed rebuilds them. Terrain changes go once as small events. Solar storm blobs are positions computed from a seed and the game clock, so a storm of 320 blobs costs one tiny event and nothing per snapshot.</p>
+   </div>
+  </div>
+  <div class="note">Measured on one PC with simulated clients: at 32 players each client receives about 117 kB/s (snapshot ~6.3 kB on the wire) and the server uses about 3 % CPU. At 100 players (temporary limit) it is 162 kB/s per client, 8.3 kB snapshots, 8.9 % server CPU and 97 MB of memory. A real LAN and browsers without deflate were not tested.</div>
+ </div>
+</section>
+
+<!-- ================= TERRAIN ================= -->
+<section class="band" id="terrain">
+ <div class="in">
+  <h2>Terrain: each planet is two byte grids and a canvas</h2>
+  <div class="two">
+   <div>
+    <p>Every planet owns a square grid of <code>n × n</code> cells, one cell per world unit, sized to fit the planet plus its hills and a volcano cone. There is no polygon or quadtree: hits, digging and drawing all index straight into arrays.</p>
+    <ul>
+     <li><code>p.m</code> (<code>Uint8Array</code>): <b>rock hardness</b>. 0 = air, otherwise hardness × 25, so 255 is hardness 10. Surface rock is 1, it rises to 4 towards the centre, and the inner 20 % of the diameter is a very hard core (10 on planets, 3.5 on mini-moons).</li>
+     <li><code>p.g</code> (<code>Uint8Array</code>): <b>material</b>. 0 plain rock, 1 grass skin, 2 scorched, 3 volcano basalt, 4 magma, 5 concrete.</li>
+     <li><code>p.cv</code>: an offscreen canvas of the same size with its <code>ImageData</code>. <code>paint(p, box)</code> recolours only the changed rectangle and puts it back; the renderer draws each planet as one image.</li>
+    </ul>
+    <p>Generation sums six sine waves around the circle for hills and uses lookup tables for height per angle and hardness per radius, so <code>atan2</code> runs only in the thin ring where the surface can be. Magma lives in the material grid and is drawn only where it is within ~6 cells of air, which is why hidden magma systems show up only when you dig near them.</p>
+   </div>
+   <figure style="margin-top:0">
+    <img src="img/terrain.jpg" alt="Close-up of a brown planet: a row of round crater bites along the upper surface, a winding tunnel going down towards the darker centre, glowing orange magma where the tunnel ends, and a dark basalt volcano flank on the left." width="800" height="475" loading="lazy">
+    <figcaption>Craters along the surface, a tunnel dug towards the centre (same width all the way, slower in hard rock), magma glowing where the tunnel meets it, a basalt volcano flank on the left. Deeper rock is shaded darker.</figcaption>
+   </figure>
+  </div>
+
+  <h3>How a crater happens</h3>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 250" role="img" aria-label="Terrain change pipeline on the host: carve clears cells and returns a magma breach, paint redraws the box, loose flood-fills a box around the hole, detach cuts unsupported pieces into falling objects, settle puts them back into a planet. Each step is also sent as an event to clients.">
+    <defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <rect x="14" y="40" width="170" height="96" fill="#2a1a0e" stroke="#b88a5a"/>
+     <text x="99" y="64" text-anchor="middle" font-weight="600" fill="#ffd27a">carve(x, y, r)</text>
+     <text x="26" y="86" font-size="12">bowl along gravity, or</text><text x="26" y="104" font-size="12">round disc (tunnels)</text><text x="26" y="122" font-size="12">harder rock = smaller</text>
+     <rect x="214" y="40" width="150" height="96" fill="#11172e" stroke="#26304f"/>
+     <text x="289" y="64" text-anchor="middle" font-weight="600">paint(box)</text>
+     <text x="226" y="86" font-size="12">recolour changed cells</text><text x="226" y="104" font-size="12">scorch rim, reveal</text><text x="226" y="122" font-size="12">magma near air</text>
+     <rect x="394" y="40" width="180" height="96" fill="#11172e" stroke="#26304f"/>
+     <text x="484" y="64" text-anchor="middle" font-weight="600">loose (host only)</text>
+     <text x="406" y="86" font-size="12">flood fill box ±120 cells</text><text x="406" y="104" font-size="12">touches box edge or the</text><text x="406" y="122" font-size="12">centre = held</text>
+     <rect x="604" y="40" width="170" height="96" fill="#11172e" stroke="#26304f"/>
+     <text x="689" y="64" text-anchor="middle" font-weight="600">detach(cells)</text>
+     <text x="616" y="86" font-size="12">&lt; 6 cells: dust</text><text x="616" y="104" font-size="12">else a falling piece with</text><text x="616" y="122" font-size="12">own grid + image</text>
+     <rect x="804" y="40" width="180" height="96" fill="#11172e" stroke="#26304f"/>
+     <text x="894" y="64" text-anchor="middle" font-weight="600">settle(i, X, Y)</text>
+     <text x="816" y="86" font-size="12">piece lands: cells go</text><text x="816" y="104" font-size="12">back into the nearest</text><text x="816" y="122" font-size="12">planet, cars kept free</text>
+     <g stroke="currentColor"><path d="M184 88 H210" marker-end="url(#a6)"/><path d="M364 88 H390" marker-end="url(#a6)"/><path d="M574 88 H600" marker-end="url(#a6)"/><path d="M774 88 H800" marker-end="url(#a6)"/></g>
+     <path d="M99 136 V176" stroke="#ff7a3c" marker-end="url(#a6)" style="color:#ff7a3c"/>
+     <text x="110" y="168" font-size="12" fill="#ff7a3c">≥ N magma cells blown out → breach: lava flow</text>
+     <rect x="14" y="200" width="970" height="34" fill="#0d1630" stroke="#8fb4ff"/>
+     <text x="499" y="222" text-anchor="middle" fill="#8fb4ff">net.js wrapper: carve, fill, smooth, detach, settle are each sent as an <tspan font-weight="600">ev</tspan> and logged for late joiners; clients run the same function</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>The host decides; clients repeat. Only the host runs the loose-rock search, because its result (<code>detach</code>) is itself sent as an event, so clients never have to agree on a flood fill.</figcaption>
+  </figure>
+  <div class="two">
+   <div>
+    <h3>Carving</h3>
+    <p>A normal blast makes a crater shaped by local gravity: a flat bowl along the ground that opens at 45° towards the sky, with a thin scorched layer under the floor. Each cell's offset is multiplied by its hardness before the test, so the same blast removes less of hard rock. Tunnels (drill, penetrator) use <code>even</code> mode: a plain disc of the same size in any rock, while the drill's speed is divided by the hardness just ahead of it, so deep tunnels are as wide but slower to dig. Magma and concrete keep their colour when scorched.</p>
+    <h3>Other changes</h3>
+    <ul>
+     <li><code>fill</code> turns air into concrete (hardness from config), keeping a clear circle around every car so nobody gets buried.</li>
+     <li><code>smooth</code> (earthquake) marches the surface radius at 4,096 angles, averages it, then adds or removes rock to match.</li>
+    </ul>
+   </div>
+   <div>
+    <h3>Falling rock</h3>
+    <p>When a crater cuts off an overhang, <code>loose</code> labels connected rock in a box 120 cells around the hole. A piece that touches the box edge or the planet centre is held up; anything else (up to 20,000 cells) is cut out. <code>detach</code> copies its hardness, material and pixels into a small falling object with its own canvas and a list of edge cells for collisions. It flies under gravity as an entity, and <code>settle</code> writes it back into whatever planet it lands on.</p>
+    <h3>Memory</h3>
+    <p>A planet of radius 600 needs a grid of about 1,240 × 1,240 cells: 1.5 MB per byte grid plus 6 MB of RGBA image data. Six planets are a few tens of MB, which browsers handle easily.</p>
+   </div>
+  </div>
+  <figure>
+   <img src="img/storm.jpg" alt="Zoomed-out view: the sun at the top edge, and a curved, sparse arm of faint blue glowing dots sweeping away from it past two planets." width="800" height="475" loading="lazy">
+   <figcaption>Not terrain, but the same idea of computing instead of sending: a solar storm. A spot on the sun sweeps once across about 80° in 5 s, so the blobs form one spiral arm. Each blob's position is a function of the storm seed and game time; a blob that touches rock disappears, and a car near blobs collects exposure and is jammed for 1–2 turns.</figcaption>
+  </figure>
+ </div>
+</section>
+
+<!-- ================= BOTS ================= -->
+<section class="band alt" id="bots">
+ <div class="in">
+  <h2>Bots press the same keys and search shots in a copy of the physics</h2>
+  <p>A bot is not a special player type. On its turn it fills <code>Bot.keys[team]</code> with virtual key presses (arrows, Space) and the normal turn code reads them like a person's keyboard. Bots therefore obey the same rules, timers and aim speed, and work the same way in turn-based and real-time modes.</p>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 220" role="img" aria-label="Bot turn state machine: think, then either errand (ore rush), drive toward a foe if nothing is in reach, or wait about 0.7 s, then aim by turning the barrel, then fire by holding Space until the planned power.">
+    <defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <rect x="20" y="20" width="160" height="70" fill="#1d1608" stroke="#ffd27a"/><text x="100" y="46" text-anchor="middle" font-weight="600" fill="#ffd27a">errand</text><text x="100" y="66" text-anchor="middle" font-size="12">ore rush: fetch ore</text><text x="100" y="82" text-anchor="middle" font-size="12">or carry it home</text>
+     <rect x="250" y="80" width="160" height="70" fill="#1d1608" stroke="#ffd27a"/><text x="330" y="106" text-anchor="middle" font-weight="600" fill="#ffd27a">think</text><text x="330" y="126" text-anchor="middle" font-size="12">generator, 6 ms</text><text x="330" y="142" text-anchor="middle" font-size="12">per frame for all bots</text>
+     <rect x="250" y="168" width="160" height="40" fill="#11172e" stroke="#26304f"/><text x="330" y="193" text-anchor="middle" font-size="12">drive 3 s toward foe</text>
+     <rect x="480" y="80" width="140" height="70" fill="#11172e" stroke="#26304f"/><text x="550" y="106" text-anchor="middle" font-weight="600">wait</text><text x="550" y="126" text-anchor="middle" font-size="12">at least 0.7 s</text><text x="550" y="142" text-anchor="middle" font-size="12">"looks like thinking"</text>
+     <rect x="680" y="80" width="140" height="70" fill="#11172e" stroke="#26304f"/><text x="750" y="106" text-anchor="middle" font-weight="600">aim</text><text x="750" y="126" text-anchor="middle" font-size="12">hold Up / Down</text><text x="750" y="142" text-anchor="middle" font-size="12">at normal speed</text>
+     <rect x="860" y="80" width="120" height="70" fill="#11172e" stroke="#26304f"/><text x="920" y="106" text-anchor="middle" font-weight="600">fire</text><text x="920" y="126" text-anchor="middle" font-size="12">hold Space to</text><text x="920" y="142" text-anchor="middle" font-size="12">planned power</text>
+     <g stroke="currentColor" fill="none">
+      <path d="M180 60 L246 100" marker-end="url(#a7)"/><path d="M410 115 H476" marker-end="url(#a7)"/><path d="M620 115 H676" marker-end="url(#a7)"/><path d="M820 115 H856" marker-end="url(#a7)"/>
+      <path d="M300 150 V164" marker-end="url(#a7)"/><path d="M360 168 V154" marker-end="url(#a7)"/>
+     </g>
+     <text x="420" y="196" font-size="12" fill="#9aa5c4">best score ≤ 0: move, think again (2× max)</text>
+     <text x="200" y="40" font-size="12" fill="#9aa5c4">turn start</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>Phases of one bot turn (<code>Bot.step</code>, called every step for each bot actor).</figcaption>
+  </figure>
+  <div class="two">
+   <div>
+    <h3>The search</h3>
+    <p><code>Bot.think</code> is a JavaScript generator. It yields every 4 simulated shots, and <code>step</code> resumes it only until the shared per-frame budget runs out, so a bot can explore thousands of shots over a few frames without a single slow frame.</p>
+    <ul>
+     <li><b>Candidates.</b> Up to 3 own cars nearest the enemy (1 for easy), every weapon it can fly: 35 angles × 11 powers each. Shotgun scans every 2°; laser aims straight at each foe and checks the beam.</li>
+     <li><b>Simulation.</b> <code>Bot.sim</code> re-implements a shot's flight: gravity of all planets and suns, air drag, rocket thrust, homing turn, top speed. It moves in sub-steps no longer than 2 units and stops at rock, a car (through a 64-unit spatial hash of cars), or leaving the world.</li>
+     <li><b>Refine.</b> Around the best 2–4 candidates: ±4° in 1° steps, ±0.06 power in 0.02 steps.</li>
+     <li><b>Forgiving shots.</b> The best 8 are re-scored with the level's aim error applied in four directions and averaged, so a long arc that only works when exact loses to a safer shot.</li>
+    </ul>
+   </div>
+   <div>
+    <h3>Scoring and difficulty</h3>
+    <ul>
+     <li><b>Score</b> = expected damage to enemies, +40 per kill, minus twice the damage to its own side. In ore rush, hitting an enemy treasury is worth more the fuller it is; ore shells score for landing in its own treasury. A miss scores slightly better the closer it lands to a foe.</li>
+     <li><b>Scarce ammo</b> is scored at 85 %, so limited weapons wait for good chances.</li>
+     <li><b>Aim error</b> (one sigma): easy 4° and 4 % power, medium 1.2° and 1.2 %, hard 0.4° and 0.4 %. Shooting at the same target as last turn shrinks the error by 0.6× per repeat (up to 4), so bots zero in like a person would.</li>
+     <li>If every option only hurts its own side, the bot ends its turn instead.</li>
+    </ul>
+    <p>Bots also use mines, napalm, EMP and bouncers, and fly with the lift engine (steering controller checked first in a copy of the flight physics) when no foe is in reach or they stand in danger. They do not use the other tools or satellites, and they cannot simulate shots that change in flight on a key tap (split, parachute, second stage). With fog of war on they only know what their side sees (see below).</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- ================= FOG ================= -->
+<section class="band" id="fog">
+ <div class="in">
+  <h2>Fog of war is computed on every PC from data it already has</h2>
+  <p>Menu option <code>fog</code>, offered only when a PC has exactly one person: a network game, or one person against bots. The host still simulates and sends everything; each PC works out what its own side sees and draws only that. Nothing in the protocol changed apart from car ids and one new entity list (<code>lights</code>). Spectators and the end screen see everything.</p>
+  <figure>
+   <div class="diag">
+   <svg viewBox="0 0 1000 300" role="img" aria-label="Fog pipeline, about 8 times a second: eyes of a side (cars, satellites, shots, beacons, star shells) feed a line-of-sight test against planet circles. Results: seen enemy cars and ghosts, a sight grid for drawing, and a tile map per planet that updates the live layer and the grey memory. Bots on the host read the seen cars and ghosts of their side.">
+    <defs><marker id="a8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+    <g font-family="Inter,sans-serif" font-size="13" fill="currentColor">
+     <rect x="14" y="30" width="200" height="140" fill="#0e1f16" stroke="#5fd18b"/>
+     <text x="114" y="54" text-anchor="middle" font-weight="600" fill="#5fd18b">eyes(side)</text>
+     <text x="26" y="76" font-size="12">car 2,600 (+60 % high up)</text><text x="26" y="94" font-size="12">satellite 1,500 (not in storm)</text><text x="26" y="112" font-size="12">shot in flight 300</text><text x="26" y="130" font-size="12">beacon 600, star shell 800</text><text x="26" y="148" font-size="12">EMP-jammed car: blind</text>
+     <rect x="254" y="30" width="200" height="140" fill="#11172e" stroke="#26304f"/>
+     <text x="354" y="54" text-anchor="middle" font-weight="600">clear(a, b)</text>
+     <text x="266" y="76" font-size="12">segment vs each planet</text><text x="266" y="94" font-size="12">circle 0.9 r (gas: 1.25 r)</text><text x="266" y="112" font-size="12">end inside circle (tunnel):</text><text x="266" y="130" font-size="12">that planet skipped</text><text x="266" y="148" font-size="12">car under rock: 150 only</text>
+     <rect x="500" y="20" width="230" height="70" fill="#11172e" stroke="#26304f"/>
+     <text x="615" y="44" text-anchor="middle" font-weight="600">cars: vis + ghosts</text><text x="512" y="64" font-size="12">by car id; shooter seen 2.5 s;</text><text x="512" y="80" font-size="12">radar = all; ghost kept 30 s</text>
+     <rect x="500" y="110" width="230" height="56" fill="#11172e" stroke="#26304f"/>
+     <text x="615" y="134" text-anchor="middle" font-weight="600">sight grid, 100 u cells</text><text x="512" y="154" font-size="12">shots, fire, lava, ore, booms…</text>
+     <rect x="500" y="186" width="230" height="70" fill="#11172e" stroke="#26304f"/>
+     <text x="615" y="210" text-anchor="middle" font-weight="600">tile map per planet, 40 u</text><text x="512" y="230" font-size="12">surface band 80 deep + all</text><text x="512" y="246" font-size="12">rock within 200 of an eye</text>
+     <rect x="776" y="186" width="210" height="70" fill="#1d1608" stroke="#ffd27a"/>
+     <text x="881" y="210" text-anchor="middle" font-weight="600" fill="#ffd27a">live layer + memory</text><text x="788" y="230" font-size="12">soft mask over grey copy;</text><text x="788" y="246" font-size="12">memory takes seen tiles whole</text>
+     <rect x="776" y="20" width="210" height="70" fill="#1d1608" stroke="#ffd27a"/>
+     <text x="881" y="44" text-anchor="middle" font-weight="600" fill="#ffd27a">Bot.K = carsFor(team)</text><text x="788" y="64" font-size="12">own side + seen foes +</text><text x="788" y="80" font-size="12">ghosts ≤ 20 s as fake cars</text>
+     <g stroke="currentColor" fill="none">
+      <path d="M214 100 H250" marker-end="url(#a8)"/><path d="M454 80 L496 56" marker-end="url(#a8)"/><path d="M454 110 L496 136" marker-end="url(#a8)"/><path d="M454 140 L496 214" marker-end="url(#a8)"/>
+      <path d="M730 55 H772" marker-end="url(#a8)"/><path d="M730 221 H772" marker-end="url(#a8)"/>
+     </g>
+     <text x="14" y="200" font-size="12" fill="#9aa5c4">Fog.step(), throttled to ~8/s, called from the frame</text>
+     <text x="14" y="218" font-size="12" fill="#9aa5c4">(all PCs) and from update (host: bots need it).</text>
+     <text x="14" y="236" font-size="12" fill="#9aa5c4">Sides done: my side (drawing) + every bot side (host).</text>
+     <text x="14" y="280" font-size="12" fill="#9aa5c4">Planet known = an eye within 2,000 of its surface (no view needed); king planet always known.</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>One fog update. All tests are straight lines against planet circles, so a full update for six planets and a few eyes takes about 1 ms.</figcaption>
+  </figure>
+  <div class="two">
+   <div>
+    <h3>Planets: hidden, remembered, live</h3>
+    <ul>
+     <li><b>Not known:</b> not drawn at all, not even its air glow. Its gravity still pulls real shots.</li>
+     <li><b>Known:</b> on discovery the planet's canvas is copied into a half-size <b>memory</b> canvas in its own colours, then covered with dark diagonal hatching (lines 60 %, rock 40 %), so old terrain never passes for live (a half-seen crater reads as old information, not a glitch).</li>
+     <li><b>Live:</b> each known planet has a tile map, one pixel per 40-unit tile. A tile is live if an eye has a clear view of it; rock just under the surface (80 units) counts as the surface above it, deeper rock only near an eye. Each tile's strength moves toward seen or unseen at most 1 per <code>fade</code> (0.5 s), so tiles crossfade in time; the mask is grown by 2 tiles, then blurred by 0.8 px and scaled up smoothly, so the soft edge falls just outside the seen part and seen rock is fully opaque. The planet canvas is drawn through it into a live layer over the memory.</li>
+     <li><b>Memory update:</b> fully seen tiles are clipped as rectangles and copied whole into memory (craters included). No alpha mixing, so repeated updates never leave see-through rings. Craters made out of sight show only when you look there again.</li>
+    </ul>
+    <p>Drawing a known planet is two <code>drawImage</code> calls: memory scaled ×2, then the live layer. The live layer is rebuilt at fog rate (~8/s), so a new crater can show up to 125 ms late.</p>
+   </div>
+   <figure style="margin-top:0">
+    <img src="img/fog.jpg" alt="Brown planet in fog: a tunnel goes down from the top and bends right, the car at its end; the crust and tunnel are in full colour, the deeper middle of the planet is darker grey memory with a soft edge." width="1277" height="798" loading="lazy">
+    <figcaption>A tunnel dug half way to the core. Rock near the car and the crust it can see are live; the deep middle is grey memory.</figcaption>
+   </figure>
+  </div>
+  <div class="two">
+   <div>
+    <h3>Enemies and effects</h3>
+    <ul>
+     <li>Cars carry an <code>id</code> (their index at game start, same on all PCs), so seen sets and ghosts survive snapshot decoding, which builds new objects.</li>
+     <li>Unseen enemy cars are skipped; a <b>ghost</b> (copy of the car at the last seen spot) fades out over 30 s with its age. Team bars show last seen health with <code>?</code>.</li>
+     <li>Enemy shots, aim lines, lasers, fire, lava, steam and ore are drawn only inside the sight grid. Mines and beacons stay drawn once seen. Out-of-sight explosions draw a flash ring only.</li>
+     <li>Firing reveals the shooter for 2.5 s: any enemy actor whose team has a shot younger than 0.3 s.</li>
+    </ul>
+   </div>
+   <div>
+    <h3>Lines, tools and bots</h3>
+    <ul>
+     <li><b>Prediction lines</b> (charged shot, satellite orbit) use <code>World.grav(x, y, skip)</code> with unknown planets skipped, and ignore their rock: the line can be wrong near a planet you have not found.</li>
+     <li><b>Star shell</b> lands as a light (entity list <code>lights</code>, replicated) that is an eye for its side, 800 units for 12 s. <b>Radar</b> adds a light flagged <code>radar</code>: every enemy car counts as seen for 4 s. Both exist only with fog on.</li>
+     <li><b>Bots</b>, all levels, read <code>Bot.K</code> instead of <code>Ents.cars</code> in every search, score and flight plan. Ghosts younger than 20 s are fake cars at the last seen spot, so a bot keeps shelling where it last saw you; the laser fires only at cars seen now. With no enemy known, a bot flies to the nearest planet its side has not found.</li>
+    </ul>
+    <p>Like any fog drawn only on the client, it can be bypassed with the browser's developer tools; filtering snapshots per player on the host would close that.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<!-- ================= NUMBERS ================= -->
+<section class="band alt" id="numbers">
+ <div class="in">
+  <h2>Key numbers</h2>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>Setting</th><th>Value</th><th>Where</th></tr></thead>
+   <tbody>
+    <tr><td>Physics step</td><td>1/120 s, frame time capped at 0.1 s</td><td><code>main.js frame2</code></td></tr>
+    <tr><td>Snapshot rate</td><td>every 50 ms; full snapshot every 300th</td><td><code>Net.RATE</code>, <code>Net.snap</code></td></tr>
+    <tr><td>Client delay</td><td>min trip + p90 jitter (≤ 250 ms) + 50 ms + 12 ms</td><td><code>Net.play</code></td></tr>
+    <tr><td>PCs per game</td><td>32 (env <code>PW_MAX</code> for tests)</td><td><code>server.js</code></td></tr>
+    <tr><td>Deflate</td><td>level 3, messages over 200 bytes, no context takeover</td><td><code>server.js zip</code></td></tr>
+    <tr><td>Bot budget</td><td>6 ms per frame for all bots</td><td><code>CFG.botMs</code></td></tr>
+    <tr><td>Fog of war</td><td>update ~8/s; sight grid 100 u; tiles 40 u; ghost 30 s (bots 20 s)</td><td><code>CFG.fog</code>, <code>Fog.step</code></td></tr>
+    <tr><td>Hardness unit</td><td>mask value = hardness × 25</td><td><code>world.js HU</code></td></tr>
+    <tr><td>Traffic log</td><td><code>PW_STATS=1 node server.js</code> prints Mbit/s every 10 s</td><td><code>server.js</code></td></tr>
+   </tbody>
+  </table>
+  </div>
+  <p>To run it: <code>node server.js [port]</code> (default 8731) on any PC, then open <code>http://&lt;that-pc&gt;:8731</code> in each browser. Opening <code>index.html</code> as a file works for local play only.</p>
+  <footer>Screenshots taken from the game in December 2026. Traffic figures come from the stress tests run during development with simulated clients on one machine.</footer>
+ </div>
+</section>
+
+</body>
+</html>
