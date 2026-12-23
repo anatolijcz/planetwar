@@ -8,6 +8,7 @@ const G = { opt: loadOpt(), state: 'menu', cur: null, team: -1, pick: [], t: 0, 
 const ACT = ['team', 'cur', 'state', 't', 'power', 'charging', 'rt', 'tap', 'drop', 'lt', 'beam', 'ft', 'satI', 'keep', 'hold', 'moved', 'tn', 'cd']; // tn = actor's turn number (shots), cd = real time: s waited for next car
 // real time (network): every player has an actor all game, own turns, no global turn order
 // real time: LAN, or this PC with exactly one person (rest bots)
+function sporeMode() { return G.opt.mode === 'spore'; } // co-op vs spores (spore.js)
 function rtMode() { return G.opt.turns === 'real time' && (Net.role !== 'off' || (!!G.bots && G.bots.filter(b => !b).length === 1)); }
 function oneHuman() { return G.opt.players > 1 && CFG.allTeams.slice(0, G.opt.players).filter((t, i) => !LBOT[i]).length === 1; } // menu: local real time allowed
 function saveAct() { const a = G.acts[G.ai]; if (a) for (const k of ACT) a[k] = G[k]; }
@@ -23,13 +24,14 @@ function withAct(pc, fn) {
 const keys = {};
 // game input of loaded actor: own keys, or on host the keys its PC sent
 const key = k => { if (G.bots && G.bots[G.team]) return Bot.key(G.team, k); const o = G.owners && G.owners[G.team]; return !!(Net.role !== 'host' || o === Net.id ? keys[k] : Net.rkeys[o] && Net.rkeys[o][k]); };
-const GAME_KEYS = [' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'w', 'a', 's', 'd', 'n', 'Enter', 'c'];
+const GAME_KEYS = [' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'w', 'a', 's', 'd', 'n', 'Enter', 'c', '1', '2', '3', '4', '5', '6', '7', '8'];
 
 addEventListener('keydown', e => {
   if (Net.role !== 'off' && (e.key === 't' || e.key === 'T' || e.key === ';') && !e.ctrlKey && !e.altKey && !Help.open) { e.preventDefault(); Chat.show(); return; } // chat line
   keys[e.key] = true;
   if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) e.preventDefault();
   if (e.key === 'F3') { e.preventDefault(); Net.dbg = !Net.dbg; return; } // network debug HUD (local)
+  if (e.key === 'F4') { e.preventDefault(); Prof.toggle(); return; } // profiler panel (local)
   if (e.key === '?' || (e.key === 'Escape' && Help.open)) { Help.toggle(e.key === '?' ? undefined : false); return; } // help overlay
   if (G.state === 'menu') { if (e.key === 'Enter') start(); return; }
   if (e.key === 'f') Render.cycleView(); // all planets -> my planet -> my car (local view)
@@ -39,13 +41,18 @@ addEventListener('keydown', e => {
     return;
   }
   const k = e.key.toLowerCase(); // Caps Lock / Shift still work
-  if (e.code === 'KeyN' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'over') { e.preventDefault(); if (!World.hazards.some(h => h.star)) World.addHaz(makeHazard(CFG.planets, 'star')[0]); doFlare(); return; } // test: solar storm now (adds a sun if none)
-  if (e.code === 'KeyM' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu') { e.preventDefault(); note(World.xrayToggle() ? 'Magma x-ray on' : 'Magma x-ray off'); return; } // debug: hidden magma under surface (this PC only)
+  // debug keys Ctrl+Alt+Shift: Q bot debug, W gravity rings, E magma x-ray, R geyser by my car, T real geyser, Y meteors, U solar storm, I black hole
+  if (e.code === 'KeyU' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'over') { e.preventDefault(); if (!World.hazards.some(h => h.star)) World.addHaz(makeHazard(CFG.planets, 'star')[0]); doFlare(); return; } // test: solar storm now (adds a sun if none)
+  if (e.code === 'KeyE' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu') { e.preventDefault(); note(World.xrayToggle() ? 'Magma x-ray on' : 'Magma x-ray off'); return; } // debug: hidden magma under surface (this PC only)
   if (e.code === 'NumpadAdd' || e.code === 'NumpadSubtract') { e.preventDefault(); Render.zk = e.code === 'NumpadAdd' ? 1 : -1; return; } // zoom in / out while held (smooth)
-  if (e.code === 'KeyL' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); const v = World.geys[Math.floor(Math.random() * World.geys.length)]; if (v) { v.next = 0; note('Geyser!'); } else note('No geysers in this world'); return; } // test: random real geyser bursts now
-  if (e.code === 'KeyG' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); testGeyser(); return; } // test: geyser burst now (adds one next to my car if none there)
-  if (e.code === 'KeyK' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); doMeteors(); return; } // test: meteor shower now
-  if (e.code === 'KeyB' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'over') { e.preventDefault(); World.addHaz(makeHazard(CFG.planets, 'hole')[0]); note('Black hole detected!'); return; } // test: black hole now
+  if (e.code === 'KeyT' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); const v = World.geys[Math.floor(Math.random() * World.geys.length)]; if (v) { v.next = 0; note('Geyser!'); } else note('No geysers in this world'); return; } // test: random real geyser bursts now
+  if (e.code === 'KeyR' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); testGeyser(); return; } // test: geyser burst now (adds one next to my car if none there)
+  if (e.code === 'KeyW' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu') { e.preventDefault(); Render.grav = !Render.grav; return; } // debug: gravity reach rings on / off (this PC)
+  if (e.code === 'KeyQ' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu') { e.preventDefault(); Dbg.toggle(); return; } // bot debug view (this PC)
+  if (Dbg.key(e)) { e.preventDefault(); return; } // bot debug pause: N next, B run on
+  if (e.code === 'KeyY' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'menu' && G.state !== 'over') { e.preventDefault(); doMeteors(); return; } // test: meteor shower now
+  if (e.code === 'KeyS' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'over' && Net.role !== 'client') { e.preventDefault(); Spore.arrive(); return; } // test: spore hazard now (silent)
+  if (e.code === 'KeyI' && e.ctrlKey && e.altKey && e.shiftKey && G.state !== 'over') { e.preventDefault(); World.addHaz(makeHazard(CFG.planets, 'hole')[0]); note('Black hole detected!'); return; } // test: black hole now
   if (k === 'r' && G.state === 'over') { start(); return; }
   if ((e.key === 'Escape' && quitAsk()) || (k === 'm' && G.state === 'over')) { showMenu(); return; }
   if (e.key === 'p' && G.state !== 'over') { G.paused = !G.paused; return; } // pause (host pauses all)
@@ -64,6 +71,7 @@ function gameKey(e) {
   if (e.key === 'n' && satCtl()) G.satI = ((G.satI || 0) + 1) % mySats().length;
   if (G.state === 'aim') {
     if (e.key === 'Tab') nextWeapon(e.shiftKey ? -1 : 1);
+    if (e.key >= '1' && e.key <= '8') groupWeapon(+e.key);
   }
   if (e.key === 'c' && !e.repeat) nextCar(); // classes: other own car, before moving / firing
   if (e.key === 'Enter' && (G.state === 'aim' || G.state === 'fly')) toWait(); // done: end my turn (e.g. happy with sat path)
@@ -140,16 +148,19 @@ function showMenu() {
     row.appendChild(b);
   }
   box.appendChild(row);
+  if (sporeMode()) { if (!net) G.opt.players = 1; else if (G.opt.turns === 'one by one') G.opt.turns = 'side at once'; } // spore: 1 local player; network co-op, all play at once
   for (const k of OPT_KEYS) {
     if (k === 'players' ? net : k === 'sides' ? !net : k === 'turns' && !net && !oneHuman()) continue; // local turns: only 1 person vs bots
     if (k === 'swap' && G.opt.cars === 1) continue; // one car: nothing to swap
     if (k === 'fog' && !net && !oneHuman()) continue; // fog: one person per PC only
+    if (k === 'sides' && sporeMode()) continue; // spore: everyone on one side
     const row = document.createElement('div');
     row.innerHTML = `<span>${k}</span>`;
     for (const v of CFG.menu[k][0]) {
       if (k === 'turns' && !net && v === 'side at once') continue;
+      if (sporeMode() && ((k === 'players' && v !== 1) || (k === 'turns' && v === 'one by one'))) continue;
       const b = document.createElement('button');
-      b.textContent = v; b.dataset.tip = tipOf(k, v);
+      b.textContent = typeof v === 'string' ? v.replace(' pts', 'p').replace(' min', 'm').replace('unlimited', '\u221E') : v; b.dataset.tip = tipOf(k, v); // short: 20p, 5m, infinity
       if (v === G.opt[k]) b.className = 'on';
       b.disabled = Net.role === 'client'; // host decides
       b.onclick = () => { G.opt[k] = v; localStorage.setItem('pw.opt', JSON.stringify(G.opt)); if (Net.role === 'host') Net.sendLobby(); showMenu(); };
@@ -160,6 +171,11 @@ function showMenu() {
     if (k === 'turns' && net) lobbyView(box, nmFocus); // LAN: names, players by side
   }
   if (classes() && !(net && Net.lobby.some(p => p.id === Net.id && p.spec))) squadView(box); // spectator: no cars
+  for (const r of box.children) if (r.firstChild && r.firstChild.tagName === 'SPAN') { // label | joined bar of the rest (CSS .r .seg)
+    const seg = document.createElement('div'); seg.className = 'seg';
+    while (r.childNodes.length > 1) seg.appendChild(r.childNodes[1]);
+    r.appendChild(seg); r.classList.add('r');
+  }
   const st = document.createElement('div'); st.id = 'netst'; box.appendChild(st);
   menuStatus();
   document.getElementById('menu').style.display = 'block';
@@ -184,7 +200,7 @@ function lobbyView(box, nmFocus) {
     const r = document.createElement('div'); r.innerHTML = '<span>game</span>';
     if (Net.role === 'host') {
       const inp = document.createElement('input');
-      inp.id = 'gn'; inp.maxLength = 20; inp.value = Net.gnEdit != null ? Net.gnEdit : Net.room; // gnEdit: typing, kept over menu redraws inp.dataset.tip = 'Name of your game, shown in the join list. Enter or click away to rename.';
+      inp.id = 'gn'; inp.maxLength = 20; inp.value = Net.gnEdit != null ? Net.gnEdit : Net.room; inp.dataset.tip = 'Name of your game, shown in the join list. Enter or click away to rename.'; // gnEdit: typing, kept over menu redraws
       inp.oninput = () => { Net.gnEdit = inp.value; };
       inp.onchange = () => { Net.gnEdit = null; Net.ctl({ t: 'rename', name: inp.value.trim() }); };
       inp.onblur = () => { Net.gnEdit = null; };
@@ -210,7 +226,7 @@ function lobbyView(box, nmFocus) {
   }
   if (nmFocus) { inp.focus(); inp.selectionStart = inp.value.length; }
   if (Net.role === 'client' && !Net.room) return; // sides come after joining a game
-  const S = G.opt.sides === 'free' ? 0 : +G.opt.sides, L = Net.players(), W = Net.lobby.filter(p => p.spec);
+  const S = G.opt.sides === 'free' || sporeMode() ? 0 : +G.opt.sides, L = Net.players(), W = Net.lobby.filter(p => p.spec); // spore: one list, no sides
   const tag = (p, i) => `<b style="color:${CFG.allTeams[i].col}">${p.name}${p.id === Net.id ? ' (you)' : ''}</b>`
     + (p.bot ? ' <small style="display:inline;color:#99a">bot ' + p.bot + '</small>' : '')
     + (classes() && p.squad ? ' <small style="display:inline;color:#99a">' + p.squad.map(k => k[0].toUpperCase()).join('') + '</small>' : ''); // squad: S T E A B
@@ -242,7 +258,7 @@ function lobbyView(box, nmFocus) {
   }
   box.appendChild(lb);
   if (W.length) { const r = document.createElement('div'); r.innerHTML = '<span>watching</span>'; r.insertAdjacentHTML('beforeend', W.map(p => '<b>' + p.name + (p.id === Net.id ? ' (you)' : '') + '</b>').join('  ')); box.appendChild(r); }
-  if (Net.role === 'host' && !S) { // free: add / remove computer players
+  if (Net.role === 'host' && !S && !sporeMode()) { // free: add / remove computer players (spore: no bots yet)
     const r = document.createElement('div'); r.innerHTML = '<span>bots</span>';
     for (const v of Bot.LEVELS) {
       const b = document.createElement('button'); b.textContent = '+ ' + v; b.disabled = L.length >= CFG.allTeams.length;
@@ -294,8 +310,9 @@ function squadView(box) {
   const q = local ? LSQ[sqEd] : Net.squad, left = budget() - squadCost(q);
   const row = document.createElement('div');
   row.innerHTML = '<span>squad</span>';
+  const short = q.reduce((s, k) => s + k.length * 8 + 18, 0) > 250; // full names would not fit one line: s, t, e, a, b
   q.forEach((k, i) => {
-    const b = document.createElement('button'); b.className = 'on'; b.textContent = k; b.dataset.tip = 'Remove this ' + k + ' (' + CFG.classes[k].cost + ' pts back)';
+    const b = document.createElement('button'); b.className = 'on'; b.textContent = short ? k[0] : k; b.dataset.tip = 'Remove this ' + k + ' (' + CFG.classes[k].cost + ' pts back)';
     b.onclick = () => { q.splice(i, 1); saveSquad(q); showMenu(); };
     row.appendChild(b);
   });
@@ -324,14 +341,15 @@ function menuStatus() {
 
 function start() {
   if (Net.role === 'client') return;
+  if (sporeMode() && Net.role === 'off') G.opt.players = 1; // spore local: 1 player
   G.netTeams = G.netSide = G.owners = G.netSquads = null;
-  G.bots = Net.role === 'off' ? CFG.allTeams.slice(0, G.opt.players).map((t, i) => G.opt.players > 1 && LBOT[i] || null) : null; Bot.plans = {}; Bot.mem = {}; Bot.lz = {};
+  G.bots = Net.role === 'off' ? CFG.allTeams.slice(0, G.opt.players).map((t, i) => G.opt.players > 1 && LBOT[i] || null) : null; Bot.plans = {}; Bot.mem = {}; Bot.lz = {}; Bot.spots = {}; Bot.shelMem = {};
   if (Net.role === 'host') { // lobby players -> teams; owner = their PC
-    const L = Net.players().slice(0, CFG.allTeams.length), S = G.opt.sides === 'free' ? 0 : +G.opt.sides; // spectators: no team, just watch
-    const fail = L.length < 2 ? 'need 2 players' : S && new Set(L.map(p => p.side)).size < 2 ? 'need players on 2 sides' : '';
+    const L = Net.players().filter(p => !sporeMode() || !p.bot).slice(0, CFG.allTeams.length), S = G.opt.sides === 'free' ? 0 : +G.opt.sides; // spectators: no team, just watch
+    const fail = sporeMode() ? (L.length < 1 ? 'need a player' : '') : L.length < 2 ? 'need 2 players' : S && new Set(L.map(p => p.side)).size < 2 ? 'need players on 2 sides' : '';
     if (fail) { Net.status = fail; menuStatus(); return; }
     G.netTeams = L.map((p, i) => ({ name: p.name, col: CFG.allTeams[i].col }));
-    G.netSide = L.map((p, i) => S ? p.side : i);
+    G.netSide = L.map((p, i) => sporeMode() ? 0 : S ? p.side : i); // spore: all one side
     G.owners = L.map(p => p.bot ? -1 : p.id); // bots: no PC, host runs them
     G.bots = L.map(p => p.bot || null);
     G.netSquads = L.map(p => fitSquad(p.squad));
@@ -342,6 +360,8 @@ function start() {
   Net.rkeys = {};
   Net.kf = 0; // next snap whole: clients start with no old entities
   Net.send({ t: 'start', seed, bots: G.bots, opt: G.opt, owners: G.owners, teams: G.netTeams, side: G.netSide, squads: G.netSquads });
+  if (sporeMode()) Spore.start(); // seeds on random rocky planets (host: clients get them as spore diffs)
+  else Spore.roll(); // spore hazard: maybe, later, silent
   nextTurn();
   if (G.opt.universe === 'large' && G.cur) { Render.cam.z = 0.45; Render.cam.x = G.cur.x; Render.cam.y = G.cur.y; } // large: start close, F = see all
 }
@@ -354,9 +374,10 @@ function startWorld0() {
   G.side = G.netSide || CFG.teams.map((t, i) => i); // side = coalition; local: everyone alone
   G.nSides = Math.max(...G.side) + 1;
   G.solo = CFG.teams.length === 1; // playground: one team. goal modes still end at goal
+  Ents.mothers = [];
   CFG.planets = makePlanets(G.opt.planets, G.opt.universe);
   CFG.hazards = Math.random() < CFG.hazardChance || G.forceHaz ? makeHazard(CFG.planets, G.forceHaz) : [];
-  World.init();
+  World.init(); Spore.reset();
   Ents.cars = []; Ents.shots = []; Ents.booms = []; Ents.mines = []; Ents.fires = []; Ents.lava = []; Ents.flows = []; Ents.vents = []; Ents.beacons = []; Ents.falls = []; Ents.ore = []; Ents.vaults = []; Ents.gush = []; Ents.lights = [];
   // side s lives on home planet s % homes (gas giant = no home); sharing teams get own sector, cars spread even
   let homes = World.planets.map((p, i) => i).filter(i => !World.planets[i].gas && !World.planets[i].micro);
@@ -370,13 +391,14 @@ function startWorld0() {
     list.forEach(([ti, k], j) => Ents.cars.push(newCar(ti, pi, -Math.PI / 2 + j * 2 * Math.PI / list.length, k)));
   }
   G.note = ""; G.noteT = 0; G.gt = 0; // no message left from last game. gt = game time s
+  if (sporeMode()) note('Spores!'); // all PCs
   if (World.hazards.some(h => h.hole)) note('Black hole detected!'); // hard to see: tell at start
   makeOre(); // ore rush: treasuries + ore
   G.stats = CFG.teams.map(() => ({ dmg: 0, kills: 0, own: 0, shots: 0, best: 0, turn: 0 })); // end summary, see turnStats
   G.full = CFG.teams.map((t, i) => Ents.cars.reduce((a, c) => a + (c.team === i ? c.hp : 0), 0)); // start HP, for bars
   Fog.init();
   G.team = -1; G.cur = null; G.acts = []; G.ai = -1; G.sCur = -1; G.sp = Array(G.nSides).fill(-1);
-  G.pick = CFG.teams.map(() => -1); G.wsel = CFG.teams.map(() => CFG.weapons.findIndex(w => !w.lift)); G.tgt = CFG.teams.map(() => null);
+  G.pick = CFG.teams.map(() => -1); G.wsel = CFG.teams.map(() => CFG.weapons.findIndex(w => w.g === 2)); G.tgt = CFG.teams.map(() => null); // shells first
 }
 
 // team's cars: classes = its squad (null = standard), else N standard cars
@@ -390,16 +412,17 @@ function squadOf(ti) {
 function sideName(s) { return G.opt.sides !== 'free' && G.netTeams ? CFG.sideNames[s] : CFG.teams[G.side.indexOf(s)].name; }
 
 // next side in turn; one by one = its next player, side at once = all its players
+function bestTurn() { for (const s of G.stats) { s.best = Math.max(s.best, s.turn); s.turn = 0; } } // best turn = most damage in one turn (real time: one round)
 function nextTurn() {
-  for (const s of G.stats) { s.best = Math.max(s.best, s.turn); s.turn = 0; } // best turn = most damage in one turn
+  bestTurn();
   Ents.cars = Ents.cars.filter(c => !c.dead);
   Snd.turn();
   const alive = [...new Set(Ents.cars.map(c => c.team))].sort((a, b) => a - b);
   const sides = new Set(alive.map(t => G.side[t]));
   G.ai = -1; G.acts = [];
-  if (sides.size <= (G.solo ? 0 : 1)) {
+  if (sides.size <= (G.solo || sporeMode() ? 0 : 1)) {
     G.state = 'over'; G.cur = null; G.team = -1;
-    G.msg = sides.size ? sideName([...sides][0]) + ' wins!' : G.solo ? 'All cars lost' : 'Draw!';
+    G.msg = sporeMode() ? 'All cars lost! The spores won.' : sides.size ? sideName([...sides][0]) + ' wins!' : G.solo ? 'All cars lost' : 'Draw!';
     return;
   }
   const prev = G.sCur;
@@ -446,10 +469,10 @@ function fixWeapon() {
 // real time: actor done (wait, retreat over) -> rtNext s later its team's next car. Rounds on a clock
 function rtStep(dt) {
   const end = () => { G.acts = []; G.ai = -1; G.cur = null; G.team = -1; };
-  if ((G.rnd -= dt) <= 0) { G.rnd = CFG.rtRound; if (kingRound() || beaconRound() || oreRound()) return end(); randomEvents(); }
+  if ((G.rnd -= dt) <= 0) { G.rnd = CFG.rtRound; bestTurn(); if (kingRound() || beaconRound() || oreRound()) return end(); randomEvents(); }
   Ents.cars = Ents.cars.filter(c => !c.dead);
   const alive = new Set(Ents.cars.map(c => c.team)), sides = new Set([...alive].map(t => G.side[t]));
-  if (sides.size <= 1) { end(); G.state = 'over'; G.msg = sides.size ? sideName([...sides][0]) + ' wins!' : 'Draw!'; return; }
+  if (sides.size <= (sporeMode() ? 0 : 1)) { end(); G.state = 'over'; G.msg = sporeMode() ? 'All cars lost! The spores won.' : sides.size ? sideName([...sides][0]) + ' wins!' : 'Draw!'; return; }
   saveAct(); G.ai = -1;
   G.acts = G.acts.filter(a => alive.has(a.team)); // team wiped out: its actor goes
   G.acts.forEach((a, i) => {
@@ -511,9 +534,10 @@ function oreEnd(pre) {
   G.state = 'over'; G.msg = pre + (one ? sideName(G.score.indexOf(top)) + ' wins the ore rush!' : 'Draw!');
 }
 // time limit (any mode): s left, null = no limit
-function timeLeft() { const m = parseInt(G.opt.time); return m && !G.solo ? Math.max(0, m * 60 - (G.gt || 0)) : null; }
+function timeLeft() { const m = parseInt(G.opt.time); return m && (!G.solo || sporeMode()) ? Math.max(0, m * 60 - (G.gt || 0)) : null; }
 // time up: deathmatch = side with most HP left wins. Other modes = most score, tie -> most HP
 function timeUp() {
+  if (sporeMode()) { G.acts = []; G.ai = -1; G.cur = null; G.team = -1; G.state = 'over'; G.msg = Spore.count() || Ents.mothers.length ? 'Time up! The spores won.' : 'Planets cleaned!'; return; }
   const hp = Array(G.nSides).fill(0);
   for (const c of Ents.cars) if (!c.dead) hp[G.side[c.team]] += Math.max(0, c.hp);
   let best = G.score.map((s, i) => i);
@@ -532,7 +556,7 @@ function randomEvents() {
 function doFlare() {
   const hi = World.hazards.findIndex(h => h.star);
   if (hi < 0) return false;
-  World.flare(hi, Math.floor(Math.random() * 4294967296), G.gt); note('Solar storm!'); Snd.rumble(1.5, 0.5);
+  World.flare(hi, Math.floor(Math.random() * 4294967296), G.gt); note('Solar storm!'); // space: no sound
   return true;
 }
 function testGeyser() {
@@ -613,6 +637,14 @@ function weapon() { return CFG.weapons[G.wsel[G.team]]; }
 // ammo per car: -1 = unlimited
 function hasAmmo(i) { return !G.cur || G.cur.ammo[i] !== 0 && !(CFG.weapons[i].ore && !G.cur.ore); } // ore tools: only while carrying
 function useAmmo() { G.moved = true; G.stats[G.team].shots++; const i = G.wsel[G.team]; if (G.cur.ammo[i] > 0) G.cur.ammo[i]--; }
+// number key: next weapon of group g this car has (first one if another group is on)
+function groupWeapon(g) {
+  if (!G.cur) return;
+  const L = CFG.weapons.map((w, i) => i).filter(i => CFG.weapons[i].g === g && carries(G.cur, i) && hasAmmo(i));
+  if (!L.length) return;
+  const k = L.indexOf(G.wsel[G.team]);
+  G.wsel[G.team] = L[(k + 1) % L.length]; Snd.click();
+}
 // Tab / Shift+Tab: next weapon this car still has
 function nextWeapon(d) {
   const nw = CFG.weapons.length;
@@ -626,11 +658,14 @@ function toWait() { G.state = 'wait'; G.wt = 0; G.charging = false; }
 
 function update(dt) {
   sndLoops();
-  if (G.state === 'menu' || G.paused) return;
+  if (G.state === 'menu' || G.paused || Dbg.hold) return; // Dbg.hold: bot debug pause
   if (G.noteT > 0) G.noteT -= dt;
   Fog.step(); // ~8x per s: bots need what their side sees
   if (G.state !== 'over') { G.gt += dt; if (timeLeft() === 0) return timeUp(); }
   if (Render.shake > 0) Render.shake -= dt;
+  if (G.gt >= Spore.at && G.state !== 'over' && Net.role !== 'client') Spore.arrive();
+  Spore.step(dt);
+  if (sporeMode() && G.state !== 'over' && Net.role !== 'client' && Spore.end()) return;
   update2(dt);
 }
 
@@ -698,7 +733,7 @@ function update2(dt) {
 }
 
 // summary: HP lost / cars died this frame go to who plays this turn (side at once: shared).
-// enemy = damage + kills, own side = own fire. Hazards and falls in your turn count too
+// enemy = damage + kills, own side = ff (friendly fire). Hazards and falls in your turn count too
 function turnStats(A, hp0) {
   if (!A.length) return;
   Ents.cars.forEach((c, i) => {
@@ -717,6 +752,7 @@ function actStep(dt) {
   const cur = G.cur;
   if (G.state === 'aim') {
     if (cur.dead) return toWait();
+    if (!hasAmmo(G.wsel[G.team])) nextWeapon(1); // used up (last turn, other car of team): never fire an empty weapon
     const w = weapon(), ud = (key('ArrowUp') || key('w') ? 1 : 0) - (key('ArrowDown') || key('s') ? 1 : 0);
     if (G.hold && !key(' ')) G.hold = false; // back from a tool: Space must be let go first
     if (!w.satCtl) cur.aim = ((cur.aim + ud * CFG.aimSpeed * dt) % 360 + 360) % 360; // full circle, down too
@@ -728,7 +764,7 @@ function actStep(dt) {
     }
     else if (G.hold) { /* wait for Space up */ }
     else if (key(' ') && w.endTurn) { G.rt = 0; toWait(); }
-    else if (key(' ') && w.radar) { useAmmo(); Ents.lights.push({ radar: true, side: G.side[G.team], b: G.gt, life: CFG.fog.radar }); Snd.click(); note('Radar: enemy cars shown'); G.rt = 0; toWait(); }
+    else if (key(' ') && w.radar) { useAmmo(); Ents.lights.push({ radar: true, x: G.cur.x + G.cur.ux * 20, y: G.cur.y + G.cur.uy * 20, side: G.side[G.team], b: G.gt, life: CFG.fog.radar }); Snd.click(); note('Radar: enemy cars in its line of sight shown'); G.rt = 0; toWait(); }
     else if (w.cargo && !cur.ore) { G.charging = false; } // nothing to send
     else if (key(' ') && w.pellets) volley();
     else if (key(' ') && w.drill) drill();
@@ -748,7 +784,7 @@ function actStep(dt) {
     const ud = (key('ArrowUp') || key('w') ? 1 : 0) - (key('ArrowDown') || key('s') ? 1 : 0);
     cur.aim = ((cur.aim + ud * CFG.aimSpeed * dt) % 360 + 360) % 360;
     G.beam = laserRay(cur, w.range);
-    if (G.beam.car) G.beam.car.hp -= w.dps * dt;
+    if (G.beam.car) G.beam.car.hp -= w.dps * dt * G.beam.T; // air ate part of it
     G.lt -= dt;
     if (G.lt <= 0) { G.beam = null; G.rt = CFG.retreat; toWait(); }
   } else if (G.state === 'fly') {
@@ -791,6 +827,9 @@ function frame2(now) {
   Bot.until = performance.now() + CFG.botMs; // all bots together think this long per frame (real time: many think at once)
   while (acc >= h) { update(h); acc -= h; }
   if (Net.role === 'host' && G.state !== 'menu' && now - Net.sent >= Net.RATE) { Net.sent = now; Net.snap(); }
+  if (Net.role === 'host' && G.state !== 'menu' && now - (Net.spT || 0) >= CFG.spore.sync * 1000) { Net.spT = now; const m = Spore.pack(); if (m) Net.send(m); } // spores: changed cells 2x per s
+  Spore.detect(Math.min(0.1, (now - (Spore.lt || now)) / 1000)); Spore.lt = now; // spores seen first time: banner here
+  Snd.watch(); // hits, deaths, loops... from game state (all PCs)
   Render.draw();
 }
 

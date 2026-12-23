@@ -4,8 +4,8 @@
 // weapons by number: a shot sends w as "#n", not the whole weapon (same list on every PC, built from CFG)
 const WREG = [], WIDX = new Map();
 function wreg(w) { if (!w || typeof w !== 'object' || WIDX.has(w)) return; WIDX.set(w, WREG.length); WREG.push(w); wreg(w.sub); }
-[...CFG.weapons, CFG.lavaBomb, CFG.satBomb, CFG.carBoom].forEach(wreg);
-const ENT_KEYS = ['cars', 'shots', 'mines', 'fires', 'lava', 'flows', 'booms', 'beacons', 'ore', 'vaults', 'gush', 'lights']; // entity lists in snapshots
+[...CFG.weapons, CFG.lavaBomb, CFG.satBomb, CFG.carBoom, CFG.spore.bit, CFG.spore.pod].forEach(wreg);
+const ENT_KEYS = ['cars', 'shots', 'mines', 'fires', 'lava', 'flows', 'booms', 'beacons', 'ore', 'vaults', 'gush', 'lights', 'mothers']; // entity lists in snapshots
 const Net = {
   role: 'off', ws: null, peers: 0, ids: [], id: 0, rkeys: {}, room: null, rooms: [], // room: my game on the server, rooms: open games (join) // rkeys[pc][key]: keys other PCs hold
   lobby: [], name: localStorage.getItem('pw.name') || '', // lobby: [{id, name, side, squad, spec}], kept by host. spec = only watches
@@ -32,7 +32,7 @@ const Net = {
       }
       menuStatus();
     };
-    ws.onmessage = e => { const s = this.stat(); s.rb += e.data.length; s.rn++; this.handle(JSON.parse(e.data)); };
+    ws.onmessage = e => { const s = this.stat(); s.rb += e.data.length; s.rn++; Prof.net('r', e.data.length); this.handle(JSON.parse(e.data)); };
   },
   stat() { return this.st || (this.st = { t0: performance.now(), fr: 0, fmax: 0, rb: 0, rn: 0, sb: 0, sn: 0, size: 0, ms: 0, sn2: 0, gap: 0, pms: 0, starve: 0, ahead: 1e9 }); },
   // each frame: count, once per second turn counters into HUD lines
@@ -58,14 +58,14 @@ const Net = {
       this.lines.push(`ore stored ${E.vaults.reduce((a, v) => a + v.ore, 0)} (${E.vaults.map(v => v.ore).join('/')})  surface ${E.ore.length - b}  buried ${b}  carried ${E.cars.reduce((a, c) => a + (c.dead ? 0 : c.ore || 0), 0)}  target ${G.oreWin}`); }
     this.st = null;
   },
-  ctl(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }, // to server itself, works alone too
+  ctl(o) { if (this.ws && this.ws.readyState === 1) { const j = JSON.stringify(o); Prof.net('s', j.length); this.ws.send(j); } }, // to server itself, works alone too
   enter(name) { this.ctl({ t: 'room', name }); },
   // client leaves its game (Esc): back to the game list, no auto-reconnect
   leave() { this.wantRoom = null; this.connect('client'); showMenu(); },
   // host: team whose PC is not here now (dropped) = its turns are skipped
   away(team) { return this.role === 'host' && !!G.owners && !(G.bots && G.bots[team]) && this.ids.length > 0 && !this.ids.includes(G.owners[team]); },
   close() { if (this.ws) { const w = this.ws; this.ws = null; w.close(); } this.peers = 0; this.rkeys = {}; },
-  send(o) { if (this.ws && this.ws.readyState === 1 && (this.peers > 1 || o.t === 'lobby')) { o.from = this.id; if (this.role === 'host') o.ht = performance.now(); const j = JSON.stringify(o), s = this.stat(); s.sb += j.length; s.sn++; this.ws.send(j); if (o.t === 'snap') this.lastSize = j.length; } }, // lobby goes out even alone: server shows names in join list
+  send(o) { if (this.ws && this.ws.readyState === 1 && (this.peers > 1 || o.t === 'lobby')) { o.from = this.id; if (this.role === 'host') o.ht = performance.now(); const j = JSON.stringify(o), s = this.stat(); s.sb += j.length; s.sn++; Prof.net('s', j.length); this.ws.send(j); if (o.t === 'snap') this.lastSize = j.length; } }, // lobby goes out even alone: server shows names in join list
 
   mine(team) { if (this.role === 'off') return !rtMode() || !(G.bots && G.bots[team]); return !!(G.owners && G.owners[team] === this.id); },
   myTurn() { return G.acts.some(a => this.mine(a.team)); },
@@ -197,6 +197,7 @@ const Net = {
     }
     else if (m.t === 'ev') { const a = m.a; if (m.f === 'smooth') a[0] = World.planets[a[0]]; World['_' + m.f](...a); }
     else if (m.t === 'snd') Snd['_' + m.f](...m.a);
+    else if (m.t === 'spore') Spore.unpack(m);
   },
 
   // host, PCs changed mid-game: who left, who is away. Left PC's held keys let go
@@ -224,7 +225,7 @@ const Net = {
     if (t >= 0) { G.owners[t] = id; if (p) p.id = id; note(name + ' is back'); this.sys(name + ' is back'); }
     else if (!this.lobby.some(q => q.id === id)) this.lobby.push({ id, name: name.slice(0, 12) || 'P' + id, side: this.freeSide(), squad: CFG.squad.slice(), spec: this.full() });
     this.awayCheck();
-    this.send({ t: 'start', to: id, seed: G.seed, bots: G.bots, opt: G.opt, owners: G.owners, teams: G.netTeams, side: G.netSide, squads: G.netSquads, ev: this.evLog });
+    this.send({ t: 'start', to: id, seed: G.seed, bots: G.bots, opt: G.opt, owners: G.owners, teams: G.netTeams, side: G.netSide, squads: G.netSquads, ev: this.evLog, sp: Spore.full() });
     this.kf = 0; // next snap whole: it has no old entities
   },
 
@@ -269,7 +270,7 @@ const Net = {
     if (this.role === 'host' && m.t === 'side') { const p = this.lobby.find(q => q.id === m.from); if (p && (!p.spec || !this.full())) { p.side = m.s | 0; p.spec = false; } return this.sendLobby(); }
     if (this.role === 'host' && m.t === 'spec') { const p = this.lobby.find(q => q.id === m.from); if (p && (m.on || !this.full())) p.spec = !!m.on; return this.sendLobby(); }
     if (this.role === 'client') {
-      if (m.t === 'snap' || m.t === 'ev' || m.t === 'snd') { // play later in host time order, see tick
+      if (m.t === 'snap' || m.t === 'ev' || m.t === 'snd' || m.t === 'spore') { // play later in host time order, see tick
         if (m.t === 'snap') { const t0 = performance.now(), s = this.stat(); m.s = JSON.parse(m.d); this.undelta(m.s.e); s.pms += performance.now() - t0; s.sn2++; if (this.lastIn) s.gap = Math.max(s.gap, t0 - this.lastIn); this.lastIn = t0; }
         const d = performance.now() - m.ht;
         if (performance.now() - (this.lastFr || 0) < 60 || !this.ds.length) { this.ds.push(d); if (this.ds.length > 120) this.ds.shift(); } // skip msgs late only because my own frame stalled
@@ -281,6 +282,7 @@ const Net = {
         G.opt = m.opt; G.owners = m.owners; G.netTeams = m.teams; G.netSide = m.side; G.netSquads = m.squads; G.bots = m.bots || null;
         startWorld(m.seed); G.state = 'wait';
         if (m.ev) for (const [f, a] of m.ev) this.apply({ t: 'ev', f, a }); // came mid-game: all terrain changes so far
+        if (m.sp) Spore.unpack({ d: m.sp }); // and the spores as they are now
       }
       else if (m.t === 'menu') { this.q = []; this.a = null; showMenu(); } // old game's msgs must not land in the menu / next game
       else if (m.t === 'lobby') { this.lobby = m.lobby; G.opt = m.opt; if (G.state === 'menu') showMenu(); }

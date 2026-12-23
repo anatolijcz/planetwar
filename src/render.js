@@ -60,17 +60,17 @@ const Render = {
     return { x: (sx - this.cv.width / 2) / c.z + c.x, y: (sy - this.cv.height / 2) / c.z + c.y };
   },
 
-  // F cycles: 0 all planets (1.3x their box), 1 my planet (2x its size), 2 my car (40x car width).
+  // F steps back and forth (0 1 2 1 0 1 2...): 0 all known planets (1.3x their box, sun left out: it is huge and far), 1 my planet (3x its size), 2 my car (80x car width).
   // Smoothstep glide ~1 s; zoom glides in log space so it feels even
   viewTarget(vm) {
     const W = this.cv.width, H = this.cv.height, M = Math.min(W, H), car = G.cur;
     if (vm === 1 && car) {
       const p = nearestPlanet(car.x, car.y), R = p.r * Math.max(p.air, 1) + p.hill;
-      return { x: p.x, y: p.y, z: M / (2 * 2 * R) };
+      return { x: p.x, y: p.y, z: M / (2 * 3 * R) }; // planet 3x its size on screen (room around)
     }
-    if (vm === 2 && car) return { x: car.x, y: car.y, z: M / (40 * 20) }; // car body = 20 u
+    if (vm === 2 && car) return { x: car.x, y: car.y, z: M / (80 * 20) * (typeof Pad !== 'undefined' && Pad.on ? 1.2 : 1) }; // car body = 20 u. touch: a bit closer (70 % of the area)
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-    for (const p of [...World.planets.filter(q => Fog.known(q)), ...World.hazards.filter(h => !Fog.on() || h.star)]) { // fog: only what I know
+    for (const p of [...World.planets.filter(q => Fog.known(q)), ...World.hazards.filter(h => !h.star && !Fog.on())]) { // fog: only what I know. No sun
       const R = p.r * Math.max(p.air || 1, 1); // air counts (gas giant)
       x0 = Math.min(x0, p.x - R); y0 = Math.min(y0, p.y - R);
       x1 = Math.max(x1, p.x + R); y1 = Math.max(y1, p.y + R);
@@ -79,7 +79,8 @@ const Render = {
   },
 
   cycleView() {
-    this.vm = G.cur ? ((this.vm || 0) + 1) % 3 : 0;
+    if (!G.cur) this.vm = 0;
+    else { const v = this.vm || 0; if (v + (this.vd || 1) > 2 || v + (this.vd || 1) < 0) this.vd = -(this.vd || 1); this.vm = v + (this.vd || 1); } // ping-pong
     const c = this.cam;
     this.tw = { fx: c.x, fy: c.y, fz: c.z, t0: performance.now(), vm: this.vm };
     this.zt = 0; this.follow = false;
@@ -138,6 +139,7 @@ const Render = {
       }
       c.imageSmoothingEnabled = z < 1;
       if (fog) Fog.drawPlanet(c, p); else c.drawImage(p.cv, p.ox, p.oy);
+      if (p.spN) this.fluff(c, p, fog);
     }
     for (const f of Ents.falls) if (Fog.see(f.x, f.y)) c.drawImage(f.cv, f.x, f.y); // loose rock falling
     if (G.king >= 0 && G.state !== 'menu') { // gold planet: capture zone ring + label
@@ -147,7 +149,7 @@ const Render = {
       c.fillStyle = '#fc3'; c.font = (18 / z) + 'px monospace'; c.textAlign = 'center';
       c.fillText('KING', p.x, p.y - R - 8 / z); c.textAlign = 'left';
     }
-    if (keys['g'] || keys['G']) { // gravity reach rings
+    if (this.grav) { // gravity reach rings (Ctrl+Alt+Shift+W)
       c.lineWidth = 1.5 / z; c.setLineDash([12 / z, 10 / z]);
       for (const p of World.planets) {
         c.strokeStyle = `rgba(${p.crust.join(',')},0.7)`;
@@ -156,6 +158,7 @@ const Render = {
       for (const h of World.hazards) if (h.star) { c.strokeStyle = 'rgba(255,220,120,0.7)'; c.beginPath(); c.arc(h.x, h.y, h.reach, 0, 7); c.stroke(); } // hole: no hint
       c.setLineDash([]);
     }
+    for (const m of Ents.mothers) if (Fog.see(m.x, m.y)) this.mother(c, m);
     for (const b of Ents.beacons) { // pole against gravity, team flag, blinking light
       if (!Fog.beaconSeen(b)) continue;
       const g = World.grav(b.x, b.y), gl = Math.hypot(g.x, g.y) || 1, ux = -g.x / gl, uy = -g.y / gl, col = CFG.teams[b.team].col;
@@ -193,10 +196,16 @@ const Render = {
       const b = a.beam;
       if (!Fog.see(b.x0, b.y0) && !Fog.see(b.x, b.y)) continue;
       c.lineCap = 'round';
-      c.strokeStyle = 'rgba(255,60,60,0.35)'; c.lineWidth = 5 / z;
-      c.beginPath(); c.moveTo(b.x0, b.y0); c.lineTo(b.x, b.y); c.stroke();
-      c.strokeStyle = '#fdd'; c.lineWidth = 1.5 / z; c.stroke();
-      c.fillStyle = '#fff'; c.beginPath(); c.arc(b.x, b.y, 3 / z, 0, 7); c.fill();
+      const P = [b.x0, b.y0, 1, ...(b.seg || []), b.x, b.y, b.T == null ? 1 : b.T]; // fades with energy left (air)
+      const L = Math.hypot(b.x - b.x0, b.y - b.y0) || 1, glow = c.createLinearGradient(b.x0, b.y0, b.x, b.y), core = c.createLinearGradient(b.x0, b.y0, b.x, b.y);
+      for (let i = 0; i < P.length; i += 3) { // one stroke, fade as gradient: no overlap dots at segment joints
+        const T = Math.max(0.08, P[i + 2]), f = Math.min(1, Math.hypot(P[i] - b.x0, P[i + 1] - b.y0) / L);
+        glow.addColorStop(f, `rgba(255,60,60,${0.35 * T})`); core.addColorStop(f, `rgba(255,221,221,${T})`);
+      }
+      c.beginPath(); c.moveTo(b.x0, b.y0); c.lineTo(b.x, b.y);
+      c.strokeStyle = glow; c.lineWidth = 5 / z; c.stroke();
+      c.strokeStyle = core; c.lineWidth = 1.5 / z; c.stroke();
+      c.fillStyle = `rgba(255,255,255,${Math.max(0.15, b.T == null ? 1 : b.T)})`; c.beginPath(); c.arc(b.x, b.y, 3 / z, 0, 7); c.fill();
     }
     const now = performance.now();
     for (const l of Ents.lava) { // lava spot: glowing blob, cools dark red near end
@@ -274,6 +283,7 @@ const Render = {
       g.addColorStop(0, '#05060c'); g.addColorStop(0.8, '#05060c'); g.addColorStop(1, 'rgba(5,6,12,0)'); // sky color
       c.fillStyle = g; c.beginPath(); c.arc(h.x, h.y, R, 0, 7); c.fill();
     }
+    if (Dbg.on) Dbg.world(c, z); // bot debug: flights, plan vs shot, believed cars
     this.hud();
   },
 
@@ -355,7 +365,7 @@ const Render = {
     if (!Ents.vaults.length) return;
     const c = this.cx, s = 1 / this.cam.z, blink = Math.floor(performance.now() / 300) % 2;
     for (const o of Ents.ore) {
-      if (!Fog.see(o.x, o.y)) continue;
+      if (!Fog.oreSeen(o)) continue;
       if (o.b) { c.fillStyle = 'rgba(230,180,40,0.55)'; c.fillRect(o.x - 2, o.y - 2, 4, 4); continue; }
       c.fillStyle = '#fc3'; c.beginPath(); c.moveTo(o.x, o.y - 4); c.lineTo(o.x + 3.5, o.y); c.lineTo(o.x, o.y + 3); c.lineTo(o.x - 3.5, o.y); c.fill();
       if (blink) { c.fillStyle = '#fff'; c.fillRect(o.x - 0.7, o.y - 2.5, 1.4, 1.4); }
@@ -455,7 +465,62 @@ const Render = {
     }
   },
 
+  // spores: fluffy tufts + stalks over the thin green skin. Cached canvas per planet, redrawn when spores changed (max ~3x/s); fog on: masked by what is seen now
+  fluff(c, p, fog) {
+    const M = 10, now = performance.now();
+    let F = p.fl;
+    if (!F) { const cv = document.createElement('canvas'); cv.width = cv.height = p.n + M * 2; F = p.fl = { cv, cx: cv.getContext('2d'), v: -1, t: 0 }; }
+    if ((F.v !== p.spV || fog) && now - F.t > 300) {
+      F.v = p.spV; F.t = now;
+      const x = F.cx, n = p.n; x.clearRect(0, 0, n + M * 2, n + M * 2);
+      const tufts = [], stalks = [];
+      for (const k of p.sp) {
+        const i = k % n, j = k / n | 0; let ax = 0, ay = 0;
+        for (const [dx, dy] of N8) { const a = i + dx, b = j + dy; if (a < 0 || b < 0 || a >= n || b >= n || !p.m[b * n + a]) { ax += dx; ay += dy; } }
+        const l = Math.hypot(ax, ay); if (!l) continue; ax /= l; ay /= l; // outward = toward air
+        const h = (k * 2654435761) >>> 0, cx = i + 0.5 + M, cy = j + 0.5 + M;
+        if (h % 2 === 0) { const r = 1.8 + (h >>> 4) % 10 / 5; tufts.push(cx + ax * r * 0.8, cy + ay * r * 0.8, r, (h >>> 8) % 3); }
+        if (h % 9 === 0) { const L = 4 + (h >>> 12) % 6; stalks.push(cx, cy, cx + ax * L + ((h >>> 16) % 3 - 1) * 0.8, cy + ay * L + ((h >>> 18) % 3 - 1) * 0.8); }
+      }
+      x.strokeStyle = '#4c9a34'; x.lineWidth = 0.9; x.beginPath();
+      for (let q = 0; q < stalks.length; q += 4) { x.moveTo(stalks[q], stalks[q + 1]); x.lineTo(stalks[q + 2], stalks[q + 3]); } x.stroke();
+      const COL = ['#2f7a26', '#4fae3a', '#7fd85a'];
+      for (let s = 0; s < 3; s++) { x.fillStyle = COL[s]; x.beginPath(); for (let q = 0; q < tufts.length; q += 4) if (tufts[q + 3] === s) { x.moveTo(tufts[q] + tufts[q + 2], tufts[q + 1]); x.arc(tufts[q], tufts[q + 1], tufts[q + 2], 0, 6.283); } x.fill(); }
+      x.fillStyle = '#c8f59a'; x.beginPath(); for (let q = 0; q < stalks.length; q += 4) { x.moveTo(stalks[q + 2] + 1.3, stalks[q + 3]); x.arc(stalks[q + 2], stalks[q + 3], 1.3, 0, 6.283); } x.fill(); // pod heads
+      if (fog) { // only what this side sees now
+        const L = Fog.lv[World.planets.indexOf(p)];
+        x.globalCompositeOperation = 'destination-in';
+        if (L && L.any) x.drawImage(L.sm, M, M, n, n); else x.clearRect(0, 0, n + M * 2, n + M * 2);
+        x.globalCompositeOperation = 'source-over';
+      }
+    }
+    c.drawImage(F.cv, p.ox - M, p.oy - M);
+  },
+
+  // mother spore: a big lumpy spore mound (lumps breathe), stalks with pod heads on top. Grows till mature; mature = heads swell
+  mother(c, m) {
+    const M = CFG.spore.mother, k = Math.min(1, (G.gt - m.b) / M.mature), p = World.planets[m.pi];
+    const up = p ? Math.atan2(m.y - p.y, m.x - p.x) : 0, ux = Math.cos(up), uy = Math.sin(up), vx = -uy, vy = ux;
+    const S = (0.45 + 0.55 * k) * 1.3, t = G.gt, P = (a, b) => [m.x + vx * a * S + ux * b * S, m.y + vy * a * S + uy * b * S];
+    let h = (m.id * 2654435761) >>> 0; const R = () => ((h = (h * 1103515245 + 12345) >>> 0) >>> 8) / 16777216; // same shape every frame
+    const lumps = [];
+    for (let i = 0; i < 11; i++) { const a = (i / 10 - 0.5) * 2.6, w = Math.cos(a * 0.6); lumps.push([Math.sin(a) * 8 + (R() - 0.5) * 3, w * w * 12 * (0.7 + R() * 0.4), 2.5 + R() * 2 + 3 * w, R() * 6]); } // dome: tall middle, low sides
+    const stalks = []; for (let i = 0; i < 7; i++) stalks.push([(R() - 0.5) * 14, 20 + R() * 12, (R() - 0.5) * 10, R() * 6]);
+    c.strokeStyle = '#5bb53e'; c.lineWidth = 1.4 * S; c.beginPath(); // stalks first, mound covers their feet
+    for (const [a, L, bend, ph] of stalks) { const [x0, y0] = P(a, 4), sw = Math.sin(t * 1.5 + ph) * 1.5, [x1, y1] = P(a + bend * 0.5 + sw * 0.5, L * 0.6), [x2, y2] = P(a + bend + sw, L); c.moveTo(x0, y0); c.quadraticCurveTo(x1, y1, x2, y2); }
+    c.stroke();
+    const COL = ['#2a6e22', '#3f9a30', '#62c046'];
+    for (let s2 = 0; s2 < 3; s2++) { c.fillStyle = COL[s2]; c.beginPath();
+      for (const [a, b, r, ph] of lumps) { const rr = (r - s2 * 1.1) * (1 + Math.sin(t * 2 + ph) * 0.06); if (rr <= 0) continue; const [x, y] = P(a - s2 * 0.4, b + s2 * 1.2); c.moveTo(x + rr * S, y); c.arc(x, y, rr * S, 0, 6.283); }
+      c.fill(); }
+    const hr = (1.8 + (k >= 1 ? 1 + Math.sin(t * 3) * 0.4 : 0)) * S; // pod heads
+    c.fillStyle = '#c8f59a'; c.beginPath();
+    for (const [a, L, bend, ph] of stalks) { const [x, y] = P(a + bend + Math.sin(t * 1.5 + ph) * 1.5, L); c.moveTo(x + hr, y); c.arc(x, y, hr, 0, 6.283); }
+    c.fill();
+  },
+
   drawShot(s) {
+    if (s.w.spore) { this.cx.fillStyle = '#6fd84e'; this.cx.beginPath(); this.cx.arc(s.x, s.y, s.w === CFG.spore.pod ? 3 : 1.8, 0, 7); this.cx.fill(); return; } // flying spores
     const c = this.cx, l = Math.hypot(s.vx, s.vy) || 1, dx = s.vx / l, dy = s.vy / l;
     if (s.w.emp) { // EMP in flight: dashed ring = what it will jam when it pops
       const z = this.cam.z;
@@ -530,7 +595,7 @@ const Render = {
     if (many) c.font = '11px monospace';
     const label = i => CFG.teams[i].name + (Net.role !== 'off' && Net.mine(i) ? ' (you)' : '') + (G.away && G.away.includes(i) ? ' (away)' : '') + (G.bots && G.bots[i] ? ' (bot)' : '');
     const bx = 12 + Math.max(...CFG.teams.map((t, i) => c.measureText(label(i)).width)) + 10, tx = bx + BW + 46;
-    const top = G.cur && this.bar && this.bar.x0 < tx + 130 ? 52 : 12, y0 = top + 22; // narrow window: below weapon icons
+    const top = G.cur && this.bar && this.bar.x0 < tx + 130 ? this.bar.y1 / this.hk + (this.hk > 1 ? 24 : 10) : 12, y0 = top + 22; // narrow window: below weapon icons
     if (G.cur) { c.fillStyle = G.t < 5 ? '#f66' : CFG.teams[G.cur.team].col; c.fillText(Math.ceil(Math.max(0, G.t)) + ' s', 12, top + 12); } // turn seconds
     CFG.teams.forEach((t, i) => {
       const fh = Fog.on() && G.side[i] !== Fog.me ? Fog.teamHp(i) : null; // fog: enemy HP as last seen
@@ -550,15 +615,15 @@ const Render = {
     if ((Net.role !== 'off' || rtMode()) && G.acts.length && G.state !== 'over') this.turnInfo(y0 + CFG.teams.length * RH + 22);
   },
 
-  // game over table: player, damage dealt, kills, damage to own side, shots, best turn. Most damage on top (gold)
+  // game over table: player, damage dealt, kills, own dmg (damage to own side), shots, best turn. Most damage on top (gold)
   summary(S, W, y) {
-    const c = this.cx, cols = ['player', 'damage', 'kills', 'own fire', 'shots', 'best turn'], cw = [150, 80, 60, 90, 60, 100];
+    const c = this.cx, cols = ['player', 'damage', 'kills', 'own dmg', 'shots', rtMode() ? 'best round' : 'best turn'], cw = [150, 80, 60, 90, 60, 100];
     const w = cw.reduce((a, b) => a + b, 0), x0 = W / 2 - w / 2;
     c.fillStyle = 'rgba(10,14,30,0.75)'; c.fillRect(x0 - 12, y - 20, w + 24, 26 + S.length * 20);
     c.font = '14px monospace'; c.textAlign = 'left';
     let x = x0; cols.forEach((t, k) => { c.fillStyle = '#99a'; c.fillText(t, x, y); x += cw[k]; });
     S.forEach((s, r) => {
-      const yy = y + 22 + r * 20, v = [CFG.teams[s.i].name + (r === 0 && s.dmg > 0 ? ' *' : ''), Math.round(s.dmg), s.kills, Math.round(s.own), s.shots, Math.round(s.best)];
+      const yy = y + 22 + r * 20, v = [CFG.teams[s.i].name + (r === 0 && s.dmg > 0 ? ' *' : ''), Math.round(s.dmg), s.kills, Math.round(s.own), s.shots, Math.round(Math.max(s.best, s.turn))];
       x = x0; v.forEach((t, k) => { c.fillStyle = k ? (r === 0 && s.dmg > 0 ? '#fc3' : '#ddd') : CFG.teams[s.i].col; c.fillText(String(t), x, yy); x += cw[k]; });
     });
     c.font = '16px monospace';
@@ -588,30 +653,35 @@ const Render = {
     c.font = '16px monospace';
   },
 
-  // icon row top center. selected = team frame + name below, ammo left in corner, empty = dim
+  // icon row top center (touch: 2 rows, bigger). selected = team frame + name below, ammo left in corner, empty = dim
   weaponBar(W) {
-    const c = this.cx, ws = CFG.weapons, S = 36, sel = G.wsel[G.team];
-    const idx = ws.map((w, i) => i).filter(i => carries(G.cur, i)), x0 = W / 2 - idx.length * S / 2;
-    this.bar = { x0, S, idx };
+    const c = this.cx, ws = CFG.weapons, sel = G.wsel[G.team];
+    const idx = ws.map((w, i) => i).filter(i => carries(G.cur, i)), rows = typeof Pad !== 'undefined' && Pad.on ? 2 : 1, per = Math.ceil(idx.length / rows);
+    const S = rows > 1 ? Math.max(36, Math.min(110, Math.floor((W - 16) / per))) : 36, x0 = W / 2 - per * S / 2;
+    this.bar = { x0, S, idx, per, rows, y1: 6 + rows * S };
     idx.forEach((i, j) => {
-      const w = ws[i], x = x0 + j * S, left = G.cur.ammo[i];
+      const w = ws[i], x = x0 + (j % per) * S, y = 6 + Math.floor(j / per) * S, left = G.cur.ammo[i];
       c.globalAlpha = left === 0 || (w.ore && !G.cur.ore) ? 0.25 : 1;
-      c.fillStyle = i === sel ? '#2a3040' : '#14161e'; c.fillRect(x + 1, 6, S - 2, S - 2);
-      c.save(); c.translate(x + S / 2, 6 + S / 2 - 1); this.icon(c, w.name); c.restore();
-      if (left > 0) { c.fillStyle = '#fff'; c.font = 'bold 11px monospace'; c.textAlign = 'right'; c.fillText(left, x + S - 3, 6 + S - 4); }
+      c.fillStyle = i === sel ? '#2a3040' : '#14161e'; c.fillRect(x + 1, y, S - 2, S - 2);
+      c.save(); c.translate(x + S / 2, y + S / 2 - 1); c.scale(S / 36, S / 36); this.icon(c, w.name); c.restore();
+      if (left > 0) { c.fillStyle = '#fff'; c.font = 'bold ' + Math.round(11 * S / 36) + 'px monospace'; c.textAlign = 'right'; c.fillText(left, x + S - 3, y + S - 4); }
       c.globalAlpha = 1;
-      if (i === sel) { c.strokeStyle = CFG.teams[G.team].col; c.lineWidth = 2; c.strokeRect(x + 1, 6, S - 2, S - 2); }
+      if (i === sel) { c.strokeStyle = CFG.teams[G.team].col; c.lineWidth = 2; c.strokeRect(x + 1, y, S - 2, S - 2); }
+      if (!j || ws[idx[j - 1]].g !== w.g) { // group start: divider + its number key
+        if (j % per) { c.fillStyle = '#556'; c.fillRect(x - 1, y + 2, 2, S - 6); }
+        c.fillStyle = '#889'; c.font = Math.round(10 * S / 36) + 'px monospace'; c.textAlign = 'left'; c.fillText(w.g, x + 3, y + Math.round(11 * S / 36));
+      }
     });
-    c.font = '16px monospace'; c.textAlign = 'center'; c.fillStyle = '#ddd';
-    c.fillText(ws[sel].name + (G.cur.cls ? '   (' + G.cur.cls + ')' : ''), W / 2, 6 + S + 16); c.textAlign = 'left';
+    c.font = (rows > 1 ? 24 : 16) + 'px monospace'; c.textAlign = 'center'; c.fillStyle = '#ddd';
+    c.fillText(ws[sel].name + (G.cur.cls ? '   (' + G.cur.cls + ')' : ''), W / 2, this.bar.y1 + (rows > 1 ? 24 : 16)); c.textAlign = 'left'; c.font = '16px monospace';
   },
 
   // icon index under screen point, -1 = none
   barHit(x, y) {
     const b = this.bar;
-    if (!b || !G.cur || y < 6 || y > 6 + b.S) return -1;
-    const i = Math.floor((x - b.x0) / b.S);
-    return i >= 0 && i < b.idx.length ? b.idx[i] : -1;
+    if (!b || !G.cur || y < 6 || y > b.y1) return -1;
+    const col = Math.floor((x - b.x0) / b.S), i = Math.floor((y - 6) / b.S) * b.per + col;
+    return col >= 0 && col < b.per && i < b.idx.length ? b.idx[i] : -1;
   },
 
   // tiny icons, 0,0 = center, ~±13. few colors each
@@ -661,13 +731,21 @@ const Render = {
   },
 
   hud() {
-    const c = this.cx, W = this.cv.width, H = this.cv.height;
+    const c = this.cx, touch = typeof Pad !== 'undefined' && Pad.on, k = this.hk = touch ? 1.4 : 1; // touch: rest of HUD drawn 1.4x bigger
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.font = '16px monospace'; c.textAlign = 'left';
-    if (G.cur) this.weaponBar(W);
+    if (G.cur) this.weaponBar(this.cv.width);
+    c.setTransform(k, 0, 0, k, 0, 0);
+    const W = this.cv.width / k, H = this.cv.height / k, top = touch && G.cur && this.bar ? this.bar.y1 / k : 0; // top: under the weapon bar
     this.teamBars();
+    if (sporeMode() && G.state !== 'menu') { // spore cover bar under the clock: green = cover, white tick = lose mark
+      const cv = Spore.coverage(), bw = 160, bx = W - 12 - bw, by = top ? top + 40 / k : 92;
+      c.fillStyle = '#222'; c.fillRect(bx, by, bw, 10); c.fillStyle = '#5c5'; c.fillRect(bx, by, bw * Math.min(1, cv / CFG.spore.lose) * CFG.spore.lose, 10);
+      c.fillStyle = '#fff'; c.fillRect(bx + bw * CFG.spore.lose - 1, by - 2, 2, 14);
+      c.textAlign = 'right'; c.fillStyle = '#8d8'; c.fillText('spores ' + Math.round(cv * 100) + ' %', bx - 8, by + 10); c.textAlign = 'left';
+    }
     const tl = timeLeft(); // time limit clock, top right
-    if (tl !== null && G.state !== 'over') { c.textAlign = 'right'; c.fillStyle = tl < 60 ? '#f66' : '#fc3'; c.fillText('time ' + Math.floor(tl / 60) + ':' + String(Math.floor(tl % 60)).padStart(2, '0'), W - 12, 80); c.textAlign = 'left'; }
+    if (tl !== null && G.state !== 'over') { c.textAlign = 'right'; c.fillStyle = tl < 60 ? '#f66' : '#fc3'; c.fillText('time ' + Math.floor(tl / 60) + ':' + String(Math.floor(tl % 60)).padStart(2, '0'), top ? W - 130 / k : W - 12, top ? top + 26 / k : 80); c.textAlign = 'left'; }
     if (Net.dbg) { // F3
       c.font = '13px monospace'; c.textAlign = 'left';
       const L = Net.lines.length ? Net.lines : ['net: collecting...'], w = Math.max(...L.map(l => c.measureText(l).width)) + 16;
@@ -676,7 +754,7 @@ const Render = {
       c.font = '16px monospace';
     }
     c.fillStyle = '#889';
-    c.fillText('Left/Right drive  Up/Down aim  Tab/Shift+Tab weapon  LMB target (Homing)  Space hold=power, tap in flight=special  Enter end turn  C/click own car = switch (before moving)  Left/Right in flight=steer/tilt  Wheel zoom  RMB pan  F fit  G gravity  F3 net', 12, H - 12);
+    if (!touch) c.fillText('Left/Right drive  Up/Down aim  Tab/Shift+Tab or 1-8 weapon  LMB target (Homing)  Space hold=power, tap in flight=special  Enter end turn  C/click own car = switch (before moving)  Left/Right in flight=steer/tilt  Wheel zoom  RMB pan  F view', 12, H - 12);
     const os = this.ctlSat();
     if (os) {
       c.fillStyle = '#ade'; c.textAlign = 'center';
@@ -688,7 +766,11 @@ const Render = {
     }
     if (G.noteT > 0) { // event banner
       c.fillStyle = '#fc6'; c.textAlign = 'center'; c.font = '32px monospace';
-      c.fillText(G.note, W / 2, 80); c.font = '16px monospace'; c.textAlign = 'left';
+      c.fillText(G.note, W / 2, top ? top + 60 : 80); c.font = '16px monospace'; c.textAlign = 'left';
+    }
+    if (Spore.msgT > performance.now()) { // local banner (this PC only): spores found
+      c.fillStyle = '#8e6'; c.textAlign = 'center'; c.font = '28px monospace';
+      c.fillText(Spore.msg, W / 2, (top ? top + 60 : 80) + (G.noteT > 0 ? 40 : 0)); c.font = '16px monospace'; c.textAlign = 'left';
     }
     if (G.state === 'wait' && !G.cur && G.msg) { // EMP skip
       c.fillStyle = '#6cf'; c.textAlign = 'center'; c.font = '28px monospace';
@@ -696,9 +778,11 @@ const Render = {
     }
     if (G.state === 'aim' || os) { // power bar, fuel bar for lift engine, or RCS fuel of the sat I steer (launch too)
       const lift = !os && weapon().lift, v = os ? Math.max(0, os.rcs) / CFG.rcsFuel : lift ? Math.max(0, G.cur.fuel) / CFG.liftFuel : G.power;
-      c.strokeStyle = '#fff'; c.strokeRect(W / 2 - 150, H - 50, 300, 14);
-      c.fillStyle = os ? '#6de' : lift ? '#4af' : '#f84'; c.fillRect(W / 2 - 150, H - 50, 300 * v, 14);
+      const u = Math.min(this.cv.width, this.cv.height) / 100 / k, bx = touch ? 3 * u : W / 2 - 150, bw = touch ? 32 * u : 300, by = touch ? H - 18 * u - 20 : H - 50; // touch: above the SPACE button, same width
+      c.strokeStyle = '#fff'; c.strokeRect(bx, by, bw, 14);
+      c.fillStyle = os ? '#6de' : lift ? '#4af' : '#f84'; c.fillRect(bx, by, bw * v, 14);
     }
+    if (Dbg.on) Dbg.panel(c, W, H); // bot debug: decisions, pause banner
     if (G.rt > 0 && G.state !== 'aim') {
       c.fillStyle = '#fd6'; c.textAlign = 'center';
       c.fillText(`retreat ${G.rt.toFixed(1)}s`, W / 2, H - 60); c.textAlign = 'left';

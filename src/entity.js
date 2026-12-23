@@ -1,6 +1,6 @@
 // Cars, shots, booms. Caveman simple.
 // Car x,y = bottom point (wheels). u = up dir (against gravity).
-const Ents = { cars: [], shots: [], booms: [], mines: [], fires: [], gush: [], lights: [], lava: [], flows: [], vents: [], beacons: [], falls: [], ore: [], vaults: [] };
+const Ents = { cars: [], shots: [], booms: [], mines: [], fires: [], gush: [], lights: [], lava: [], flows: [], vents: [], beacons: [], falls: [], ore: [], vaults: [], mothers: [] };
 
 function upDir(c) {
   const g = World.grav(c.x, c.y), l = Math.hypot(g.x, g.y);
@@ -120,16 +120,21 @@ function fire(c, power, w) {
 }
 
 // laser ray from car barrel: march until rock or car. returns end point + car hit
+// T = energy left where it ends (air eats it), seg = [x, y, T] every 100 u for drawing the fade
 function laserRay(c, range) {
   const d = aimDir(c);
-  const z = CK(c).size, x0 = c.x + (c.ux * 10 + d.x * 14) * z, y0 = c.y + (c.uy * 10 + d.y * 14) * z;
+  const z = CK(c).size, x0 = c.x + (c.ux * 10 + d.x * 14) * z, y0 = c.y + (c.uy * 10 + d.y * 14) * z, seg = [];
+  let tau = 0;
+  const end = (x, y, car) => { const T = Math.round(Math.exp(-tau) * 100) / 100; return car ? { x0, y0, x, y, car, T, seg } : { x0, y0, x, y, T, seg }; };
   for (let t = 0; t < range; t += 2) {
     const x = x0 + d.x * t, y = y0 + d.y * t;
-    if (World.solid(x, y)) return { x0, y0, x, y };
+    tau += World.thick(x, y) * 2 * CFG.laserAtt;
+    if (t % 100 === 0 && t) seg.push(Math.round(x), Math.round(y), Math.round(Math.exp(-tau) * 100) / 100);
+    if (World.solid(x, y)) return end(x, y);
     const hit = carAt(x, y, c);
-    if (hit) return { x0, y0, x, y, car: hit };
+    if (hit) return end(x, y, hit);
   }
-  return { x0, y0, x: x0 + d.x * range, y: y0 + d.y * range };
+  return end(x0 + d.x * range, y0 + d.y * range);
 }
 
 // car body hit: circle 8 up from wheels, r 11, both x class size
@@ -137,6 +142,16 @@ function carAt(x, y, not) {
   return Ents.cars.find(c => { if (c.dead || c === not) return false; const z = CK(c).size; return Math.hypot(c.x + c.ux * 8 * z - x, c.y + c.uy * 8 * z - y) < 11 * z; });
 }
 function hitCar(x, y) { return !!carAt(x, y); }
+// standing treasury body (house 24 wide, roof to 26 up) at point: direct hits stop there
+function vaultAt(x, y) {
+  for (const v of Ents.vaults) {
+    if (v.down) continue;
+    const g = World.grav(v.x, v.y), gl = Math.hypot(g.x, g.y) || 1, ux = -g.x / gl, uy = -g.y / gl, dx = x - v.x, dy = y - v.y;
+    const h = dx * ux + dy * uy, t = Math.abs(-dx * uy + dy * ux);
+    if (h > -2 && h < 26 && t < (h < 15 ? 13 : 15 - (h - 15) * 1.4)) return v;
+  }
+  return null;
+}
 
 // satellite hit by other shot (sats are 8u targets)
 function satAt(s) {
@@ -282,11 +297,16 @@ function shotStep(s, dt) {
     if (car && s.w.hit) car.hp -= s.w.hit; // pellet: direct hit dmg
     const sat = satAt(s);
     if (sat) { sat.dead = true; boom(sat.x, sat.y, sat.w); hit = true; } // shot kills satellite
+    if (!hit && Ents.vaults.length && vaultAt(s.x, s.y)) hit = true; // treasury: solid to shots
     if (s.w.beacon) { // stick where it lands (car hit too)
       if (hit || World.solid(s.x, s.y)) {
         Ents.beacons.push({ x: s.x - s.vx * dt / n, y: s.y - s.vy * dt / n, team: s.team });
         Snd.beep(s.x, s.y); s.dead = true; return;
       }
+      continue;
+    }
+    if (s.w.spore) { // flying spores: seed where they land on rock
+      if (hit || World.solid(s.x, s.y)) { if (!hit) Spore.seed(s.x - s.vx * dt / n, s.y - s.vy * dt / n, s.w.spore, true); s.dead = true; return; }
       continue;
     }
     if (s.w.cargo && (hit || World.solid(s.x, s.y))) { cargoLand(s, s.x - s.vx * dt / n, s.y - s.vy * dt / n); return; }
@@ -313,7 +333,7 @@ function shotStep(s, dt) {
     else if (World.solid(s.x, s.y)) {
       if (s.w.bounce && !hit) { // step back, mirror speed on ground normal
         s.x -= s.vx * dt / n; s.y -= s.vy * dt / n;
-        let nx = 0, ny = 0;
+        let nx = 0, ny = 0, hard = Math.hypot(s.vx, s.vy) > 40;
         for (let a = 0; a < 6.28; a += 0.4) {
           const cx = Math.cos(a), cy = Math.sin(a);
           if (World.solid(s.x + cx * 4, s.y + cy * 4)) { nx -= cx; ny -= cy; }
@@ -322,9 +342,10 @@ function shotStep(s, dt) {
         if (nl > 0) {
           nx /= nl; ny /= nl;
           const vn = s.vx * nx + s.vy * ny;
+          hard = vn < -40; // resting / rolling: no click each step
           if (vn < 0) { s.vx -= 2 * vn * nx; s.vy -= 2 * vn * ny; }
         } else { s.vx = -s.vx; s.vy = -s.vy; }
-        s.vx *= s.w.bounce; s.vy *= s.w.bounce; Snd.bounce(s.x, s.y);
+        s.vx *= s.w.bounce; s.vy *= s.w.bounce; if (hard) Snd.bounce(s.x, s.y);
         return;
       }
       if (s.w.mine) { // step back out of rock, become mine
@@ -433,6 +454,7 @@ function fireStep(dt) {
 }
 
 function boom(x, y, w, round) {
+  if (w.blast > 0) Spore.blast(x, y, w.blast); // spores near die, some fly off
   const br = World.carve(x, y, w.blast, round);
   if (br) breach(br);
   Snd.boom(w.blast, x, y, w.emp);
@@ -445,6 +467,7 @@ function boom(x, y, w, round) {
   for (const m of Ents.mines) // chain: blast lights near mines
     if (!m.dead && m.fuse < 0 && Math.hypot(m.x - x, m.y - y) < w.blast * 1.3) m.fuse = 0.15;
   const R = w.blast * 1.6;
+  for (const m of Ents.mothers) { const d = Math.hypot(m.x - x, m.y - y); if (d < R) m.hp -= w.dmg * (1 - d / R); } // mother spores: hurt like cars
   for (const c of Ents.cars) {
     if (c.dead) continue;
     const cx = c.x + c.ux * 8, cy = c.y + c.uy * 8, d = Math.hypot(cx - x, cy - y);
@@ -465,7 +488,7 @@ function makeFlare(h, seed, t0) {
   const F = CFG.flare, b = [];
   let s = seed >>> 0;
   const R = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; // same on all PCs
-  const c = R() * 6.2832, ph = R() * 6.2832, half = F.arc * Math.PI, dir = R() < 0.5 ? 1 : -1; // c = storm middle, dir = sweep way
+  const c = R() * 6.2832, ph = R() * 6.2832, half = F.arc * Math.PI, dir = (R(), 1); // c = storm middle, dir 1 = sweep always clockwise on screen (y down). R() kept so rest of seed same
   for (let k = 0; b.length < F.n && k < F.n * 40; k++) {
     const te = R() * F.dur, d = dir * half * (2 * te / F.dur - 1), th = c + d; // nozzle: one pass edge to edge
     if (R() < 0.35) continue; // gaps
@@ -660,7 +683,7 @@ function fallStep(dt) {
       if (!hit) { f.x = nx; f.y = ny; }
     }
     if (hit) {
-      if (sp > 40) Snd.rumble(0.4, 0.6 * Snd.at(mx, my));
+      if (sp > 40) Snd.rumble(0.4, 0.6, mx, my);
       World.settle(i, Math.round(f.x), Math.round(f.y), Ents.cars.filter(c => !c.dead).map(c => { const z = CK(c).size; return [c.x + c.ux * 8 * z, c.y + c.uy * 8 * z, 13 * z]; }));
     }
   }
@@ -671,7 +694,7 @@ function fallStep(dt) {
 // car.ore = pieces it carries. G.score[side] = ore in its treasury. Seeded at start: same on all PCs
 function planetOf(x, y) { return World.planets.reduce((a, p) => Math.hypot(p.x - x, p.y - y) - p.r < Math.hypot(a.x - x, a.y - y) - a.r ? p : a); }
 function makeOre() {
-  Ents.ore = []; Ents.vaults = []; G.oreWin = 0;
+  Ents.ore = []; Ents.vaults = []; G.oreWin = 0; Ents.oid = 0; // oid: ore id (fog: found ore stays known)
   if (G.opt.mode !== 'ore rush') return;
   const ang = (p, o) => Math.atan2(o.y - p.y, o.x - p.x), dA = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   for (let s = 0; s < G.nSides; s++) { // treasury: on home planet between side's first two cars
@@ -686,14 +709,14 @@ function makeOre() {
     if (p.gas) continue;
     for (let k = 0; k < CFG.oreBuried; k++) {
       const a = Math.random() * 6.283, r = World.surf(p, a) - 10 - Math.pow(Math.random(), 1.5) * p.r * 0.6, x = p.x + Math.cos(a) * r, y = p.y + Math.sin(a) * r;
-      if (r > 8 && World.solid(x, y)) Ents.ore.push({ x, y, vx: 0, vy: 0, b: 1, g: 0 });
+      if (r > 8 && World.solid(x, y)) Ents.ore.push({ id: ++Ents.oid, x, y, vx: 0, vy: 0, b: 1, g: 0 });
     }
     const home = Ents.cars.some(c => planetOf(c.x, c.y) === p);
     for (let k = 0, tries = 0; k < CFG.oreSurf[home ? 0 : 1] && tries < 50; tries++) {
       const a = Math.random() * 6.283;
       if (Ents.cars.some(c => planetOf(c.x, c.y) === p && dA(ang(p, c), a) < 0.4) || Ents.vaults.some(v => planetOf(v.x, v.y) === p && dA(ang(p, v), a) < 0.4)) continue;
       const r = World.surf(p, a) + 3;
-      Ents.ore.push({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, vx: 0, vy: 0, b: 0, g: 0 }); k++;
+      Ents.ore.push({ id: ++Ents.oid, x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, vx: 0, vy: 0, b: 0, g: 0 }); k++;
     }
   }
   G.oreWin = Math.max(3, Math.ceil(CFG.oreWinK * Ents.ore.length / (G.nSides + 1))); // target: oreWinK x total / (sides + 1), more sides = fewer each
@@ -701,7 +724,7 @@ function makeOre() {
 
 function spillOre(x, y, n, sp) { // loose pieces fly out, up against gravity
   const g = World.grav(x, y), up = Math.atan2(-g.y, -g.x);
-  for (let k = 0; k < n; k++) { const a = up + (Math.random() - 0.5) * 2.2, v = sp * (0.4 + Math.random() * 0.6); Ents.ore.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, b: 0, g: 0 }); }
+  for (let k = 0; k < n; k++) { const a = up + (Math.random() - 0.5) * 2.2, v = sp * (0.4 + Math.random() * 0.6); Ents.ore.push({ id: ++Ents.oid, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, b: 0, g: 0 }); }
 }
 
 // blast near a treasury: damage like a car. 0 hp = ruin, all its ore spills out
@@ -725,13 +748,13 @@ function cargoLand(s, x, y) {
   const v = Ents.vaults.find(v => v.side === G.side[s.team] && !v.down && Math.hypot(v.x - x, v.y - y) < CFG.vaultReach);
   const n = s.ore || 1;
   if (v) { v.ore += n; if (typeof note === 'function') note(sideName(v.side) + ' stored ore  ' + v.ore + '/' + G.oreWin); }
-  else for (let k = 0; k < n; k++) Ents.ore.push({ x: x + k * 3, y, vx: 0, vy: 0, b: 0, g: 0 });
+  else for (let k = 0; k < n; k++) Ents.ore.push({ id: ++Ents.oid, x: x + k * 3, y, vx: 0, vy: 0, b: 0, g: 0 });
 }
 // Drop ore tool: 1 piece down by the car; same car won't take it back till it drove away
 function dropOre(c) {
   c.ore--; Snd.click();
   const o = (8 + 7 * c.ore) * (Math.cos(c.aim * Math.PI / 180) >= 0 ? 1 : -1); // barrel side, pieces in a row, not one pile
-  Ents.ore.push({ x: c.x + c.ux * 4 - c.uy * o, y: c.y + c.uy * 4 + c.ux * o, vx: 0, vy: 0, b: 0, g: 0, car: c });
+  Ents.ore.push({ id: ++Ents.oid, x: c.x + c.ux * 4 - c.uy * o, y: c.y + c.uy * 4 + c.ux * o, vx: 0, vy: 0, b: 0, g: 0, car: c });
 }
 
 function oreStep(dt) {

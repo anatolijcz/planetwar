@@ -52,10 +52,11 @@ const Fog = {
     return E;
   },
   // straight view a -> b not through rock (planet core circle; gas giant: clouds). Eye or target inside the circle (tunnel): that planet skipped
-  clear(ax, ay, bx, by, P) {
+  // k = block circle scale (radar < 1: peeks a bit over the horizon)
+  clear(ax, ay, bx, by, P, k = 1) {
     const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1;
     for (const p of P || World.planets) {
-      const rr = p.gas ? p.r * 1.25 : p.r * 0.9, rr2 = rr * rr;
+      const rr = (p.gas ? p.r * 1.25 : p.r * 0.9) * k, rr2 = rr * rr;
       const ex = ax - p.x, ey = ay - p.y, fx = bx - p.x, fy = by - p.y;
       if (ex * ex + ey * ey < rr2 || fx * fx + fy * fy < rr2) continue;
       const t = Math.max(0, Math.min(1, -(ex * dx + ey * dy) / L2)), qx = ex + dx * t, qy = ey + dy * t;
@@ -68,26 +69,37 @@ const Fog = {
 
   look(s) {
     const F = CFG.fog, np = World.planets.length;
-    const st = this.S[s] || (this.S[s] = { known: new Uint8Array(np), ghosts: new Map(), vis: new Set(), rev: {}, seen: new Set() });
+    const st = this.S[s] || (this.S[s] = { known: new Uint8Array(np), ghosts: new Map(), vis: new Set(), rev: {}, seen: new Set(), ore: new Set() });
     const E = this.eyes(s);
     World.planets.forEach((p, i) => { // near = known (place + shape), no view needed
       if (st.known[i]) return;
       if (i === G.king || E.some(e => Math.hypot(e.x - p.x, e.y - p.y) - p.r < F.discover)) { st.known[i] = 1; if (s === this.me) this.remember(i, true); }
     });
-    const radar = Ents.lights.some(l => l.radar && l.side === s);
+    const RE = Ents.lights.filter(l => l.radar && l.side === s); // radar: far, cars only, line of sight from where it was used (a bit over the horizon)
+    const radar = c => RE.some(l => Math.hypot(l.x - c.x, l.y - c.y) < F.radarR && this.clear(l.x, l.y, c.x, c.y, null, F.radarK));
     for (const a of G.acts) { // enemy fired just now: shooter seen a moment
       if (!a.cur || G.side[a.team] === s) continue;
       if (Ents.shots.some(o => o.team === a.team && o.age < 0.3 && !o.w.sat)) st.rev[a.cur.id] = G.gt + F.reveal;
     }
-    st.vis.clear();
+    const was = new Set(st.vis); st.vis.clear();
     for (const c of Ents.cars) {
       if (c.dead) continue;
-      if (G.side[c.team] === s || radar || st.rev[c.id] > G.gt || this.sees(E, c.x + c.ux * 8, c.y + c.uy * 8, this.cave(c))) {
+      if (G.side[c.team] === s || st.rev[c.id] > G.gt || this.sees(E, c.x + c.ux * 8, c.y + c.uy * 8, this.cave(c)) || radar(c)) {
         st.vis.add(c.id);
+        if (G.side[c.team] !== s) { // enemy seen (eyes, radar, shot): its planet is found too, no ghost in empty space
+          const p = nearestPlanet(c.x, c.y), i = World.planets.indexOf(p);
+          if (!st.known[i] && Math.hypot(c.x - p.x, c.y - p.y) < p.r * Math.max(1, p.air || 1) + 300) { st.known[i] = 1; if (s === this.me) this.remember(i, true); }
+        }
         if (G.side[c.team] !== s) st.ghosts.set(c.id, { id: c.id, team: c.team, cls: c.cls, x: c.x, y: c.y, ux: c.ux, uy: c.uy, rot: c.rot, aim: c.aim, hp: c.hp, t: G.gt, ground: true });
       }
     }
-    for (const [id, g] of st.ghosts) if (G.gt - g.t > F.ghost) st.ghosts.delete(id);
+    // ghost gone: too old, we look at its spot and nothing is there (moved or died), or it died while we watched
+    for (const [id, g] of st.ghosts) {
+      if (st.vis.has(id)) continue;
+      const c = Ents.cars.find(q => q.id === id);
+      if (G.gt - g.t > F.ghost || (c && c.dead && was.has(id)) || this.sees(E, g.x + g.ux * 8, g.y + g.uy * 8, this.cave(g))) st.ghosts.delete(id);
+    }
+    this.findOre(st, E); // every side: bots fetch only ore found
     if (s === this.me) this.view(st, E);
   },
 
@@ -116,6 +128,14 @@ const Fog = {
   see(x, y) { return !this.on() || !this.grid || this.seeAt(x, y); },
   carSeen(c) { return !this.on() || G.side[c.team] === this.me || this.my().vis.has(c.id); },
   mineSeen(m) { return !this.on() || G.side[m.team] === this.me || this.my().seen.has('m' + Math.round(m.x) + ',' + Math.round(m.y)) || this.seeAt(m.x, m.y); },
+  // ore: found once = shown from then on, live (no ghost). Found = planet known first, then an eye within half its range (ore is small) with a clear view
+  oreSeen(o) { return !this.on() || this.my().ore.has(o.id); },
+  findOre(st, E) {
+    for (const o of Ents.ore) {
+      if (st.ore.has(o.id) || !st.known[World.planets.indexOf(planetOf(o.x, o.y))]) continue;
+      for (const e of E) { const R = e.R * CFG.fog.ore; if (Math.abs(e.x - o.x) < R && Math.abs(e.y - o.y) < R && Math.hypot(e.x - o.x, e.y - o.y) < R && this.clear(e.x, e.y, o.x, o.y)) { st.ore.add(o.id); break; } }
+    }
+  },
   beaconSeen(b) { return !this.on() || G.side[b.team] === this.me || this.my().seen.has('b' + Math.round(b.x) + ',' + Math.round(b.y)); },
   known(p) { return !this.on() || !!this.my().known[World.planets.indexOf(p)]; },
 

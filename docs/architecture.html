@@ -138,16 +138,18 @@ footer{color:var(--dim);font-size:14px}
   <table class="stack">
    <thead><tr><th>File</th><th>Lines</th><th>Holds</th></tr></thead>
    <tbody>
-    <tr><td>config.js</td><td>227</td><td>All tuning: weapons (blast, damage, special flags), car classes, planet and hazard ranges, event chances, network rate limits.</td></tr>
-    <tr><td>world.js</td><td>478</td><td>Planet generation, the rock grids, painting them to canvases, gravity, hardness, carve / fill / smooth, loose-rock detection.</td></tr>
-    <tr><td>entity.js</td><td>774</td><td>Everything that moves: car physics (drive, lift engine, falling), shots and their specials, mines, fire, lava, volcanoes, ore, solar storm blobs, explosions.</td></tr>
-    <tr><td>main.js</td><td>877</td><td>Menu and lobby, keyboard and mouse, turn order and real-time scheduling, game modes, random events, the frame loop.</td></tr>
-    <tr><td>render.js</td><td>727</td><td>Camera (follow, fit, zoom, pan), starfield, stars and black holes, planet canvases, entities, HUD, F3 debug lines.</td></tr>
+    <tr><td>config.js</td><td>236</td><td>All tuning: weapons (blast, damage, special flags; 8 groups for the number keys, the list is sorted into group order), car classes, planet and hazard ranges, event chances, network rate limits.</td></tr>
+    <tr><td>world.js</td><td>489</td><td>Planet generation, the rock grids, painting them to canvases, gravity, hardness, carve / fill / smooth, loose-rock detection, laser air density (thickest at the base radius, none at the atmosphere top).</td></tr>
+    <tr><td>entity.js</td><td>791</td><td>Everything that moves: car physics (drive, lift engine, falling), shots and their specials, mines, fire, lava, volcanoes, ore, solar storm blobs, explosions. Laser beam loses energy in air (damage and beam fade); Mine splits into 3 on Space in flight; the treasury body stops shots.</td></tr>
+    <tr><td>main.js</td><td>889</td><td>Menu and lobby, keyboard and mouse, turn order and real-time scheduling, game modes, random events, the frame loop.</td></tr>
+    <tr><td>render.js</td><td>732</td><td>Camera (follow, zoom, pan; F steps back and forth between known universe without the sun, planet at 3× its size, car at 80 car widths), starfield, stars and black holes, planet canvases, entities, HUD, F3 debug lines.</td></tr>
     <tr><td>net.js</td><td>312</td><td>WebSocket client, lobby, snapshot encode / decode, client playback clock, event and sound wrappers.</td></tr>
-    <tr><td>bot.js</td><td>428</td><td>Computer players: shot search in a copy of the flight physics, scoring, aim error per level, lift-engine flights.</td></tr>
-    <tr><td>fog.js</td><td>207</td><td>Fog of war: eyes and line of sight per side, planet discovery, tile map and terrain memory, ghosts, what bots may know.</td></tr>
+    <tr><td>bot.js</td><td>543</td><td>Computer players: shot search in a copy of the flight physics, scoring (beacons: plant own, blast foe ones; king: fly to the gold planet), aim error per level, lift-engine flights (easy: about 1 in 3 lands too fast and loses 6-20 hp). Hard shelters before shooting: foxhole, concrete wall or blob toward the foe, cover for its treasury. Ore rush: drives over shallow buried ore and drills down to it. Hard may dig a 55&deg; tunnel away from the foe before its shot and drive in during the retreat. Turn start: an own car in lava, fire or by a mine is flown off. Easy takes Homing but often misplaces its target.</td></tr>
+    <tr><td>fog.js</td><td>236</td><td>Fog of war: eyes and line of sight per side, planet discovery, tile map and terrain memory, ghosts, what bots may know.</td></tr>
+    <tr><td>botdbg.js</td><td>104</td><td>Bot debug view (Ctrl+Alt+Shift+Q, where bots run): records each bot turn (every simulated flight colored by outcome, top picks of grid / refine / forgiving pass, plan vs shot after aim error, shelter, flights, errands, cars the bot believes in) and draws it; debug pause after each block freezes update() until N (next) or B (run on).</td></tr>
+    <tr><td>prof.js</td><td>87</td><td>F4 profiler: wraps the frame, physics step, bots, fog, network, sound and drawing functions, measures each one's own time per frame (nested calls subtracted) only while open; panel with average / max bars, a stacked time chart of the last 240 frames and a 30 s chart of network kB/s. On a client the physics step reads 0: the host simulates.</td></tr>
     <tr><td>server.js</td><td>149</td><td>HTTP for the game files, hand-written WebSocket framing, rooms, relay, permessage-deflate.</td></tr>
-    <tr><td>sound / chat / help</td><td>106 / 55 / 126</td><td>Synthesised WebAudio sounds, chat box, help overlay with weapon pictures.</td></tr>
+    <tr><td>sound / chat / help</td><td>212 / 55 / 126</td><td>Synthesised WebAudio sounds: compressor, a cap on the same sound at once, ±5 % pitch jitter, stereo pan, distance and fog muffling. Hits, deaths, mine arming, game-over jingle, turn-end ticks, rocket, drill and meteor loops and fire crackle are read from the game state each frame on every PC, so they need no network messages; with fog on, unseen events stay silent. chat box, help overlay with weapon pictures.</td></tr>
    </tbody>
   </table>
   </div>
@@ -246,6 +248,18 @@ footer{color:var(--dim);font-size:14px}
    <figcaption>Message flow. Orange: host to everyone. Blue dashed: a client's input, which only the host acts on (messages also reach the other clients, which ignore them).</figcaption>
   </figure>
 
+  <h3>Who does what</h3>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>Part</th><th>Runs where</th><th>Responsible for</th><th>Never does</th></tr></thead>
+   <tbody>
+    <tr><td><b>Server</b> (<code>server.js</code>)</td><td>Node on any PC or machine that all players can reach (LAN, or via a tunnel / VPN over the internet)</td><td>Serves the game files. Keeps rooms (one per hosted game) and the list of open games, gives each PC an id, reports who joined or left. Forwards each message to the other PCs of the same room, deflating big ones once.</td><td>Read or change game messages; any game logic.</td></tr>
+    <tr><td><b>Host</b></td><td>Browser of the player who opened the game</td><td>Lobby and options. The only real simulation (physics, terrain, damage, turns, scores, win). Runs the bots. Applies each client's keys and clicks to the car that PC owns. Sends snapshots 20/s, terrain events, sounds; keeps the terrain log for late joiners. Stamps chat with the sender's name.</td><td>Trust a client's state: clients only send input.</td></tr>
+    <tr><td><b>Client</b></td><td>Browser of every other player or watcher</td><td>Picks side, name and squad in the lobby. Sends its own keys and clicks on its turn. Replays terrain events on its own copy of the planets, interpolates snapshots, plays sounds, draws with its own camera, fog of war and HUD.</td><td>Run physics or bots, or predict ahead: it shows the host's game slightly in the past.</td></tr>
+   </tbody>
+  </table>
+  </div>
+
   <h3>What travels, and how often</h3>
   <div class="scroll">
   <table class="stack">
@@ -254,7 +268,8 @@ footer{color:var(--dim);font-size:14px}
     <tr><td>start</td><td>host → all</td><td>game start, or one PC joining mid-game</td><td>Seed, options, owners of each team, bots; for a late joiner also the whole terrain event log <code>ev</code>.</td></tr>
     <tr><td>snap</td><td>host → all</td><td>every 50 ms (20/s)</td><td>Game state <code>g</code> (turn state, scores, timers), entity lists <code>e</code> (delta-encoded, see below), falling rock positions, screen shake.</td></tr>
     <tr><td>ev</td><td>host → all</td><td>each terrain change</td><td>Name and arguments of <code>carve, smooth, fill, detach, settle, addHaz, flare</code>. Clients run the same function on their own grids.</td></tr>
-    <tr><td>snd</td><td>host → all</td><td>each sound</td><td>Sound name and position; clients play it locally.</td></tr>
+    <tr><td>spore</td><td>host → all</td><td>every 500 ms, if any changed</td><td>Spore cells grown or killed since the last one, per planet, as sorted delta lists (each cell's final state). A late joiner gets the whole spore map as <code>sp</code> in <code>start</code>, applied after the event log. Mother spores travel in the snapshot list <code>mothers</code>.</td></tr>
+    <tr><td>snd</td><td>host → all</td><td>each sound</td><td>Sound name and position; clients play it locally (with their own camera for volume, pan and muffling).</td></tr>
     <tr><td>kd / ku</td><td>client → host</td><td>key down / up</td><td>One key. The host keeps <code>rkeys[pc][key]</code> and runs that PC's actor with those keys held.</td></tr>
     <tr><td>pick, car, tgt</td><td>client → host</td><td>clicks</td><td>Weapon icon, switch to own car, homing target point.</td></tr>
     <tr><td>chat / say</td><td>client → host → all</td><td>Enter in chat</td><td>The host stamps the sender's name and team colour, so names cannot be faked.</td></tr>
@@ -503,7 +518,7 @@ unzip = inflateRaw(msg + 00 00 FF FF, finishFlush: Z_SYNC_FLUSH)</pre>
      <text x="354" y="54" text-anchor="middle" font-weight="600">clear(a, b)</text>
      <text x="266" y="76" font-size="12">segment vs each planet</text><text x="266" y="94" font-size="12">circle 0.9 r (gas: 1.25 r)</text><text x="266" y="112" font-size="12">end inside circle (tunnel):</text><text x="266" y="130" font-size="12">that planet skipped</text><text x="266" y="148" font-size="12">car under rock: 150 only</text>
      <rect x="500" y="20" width="230" height="70" fill="#11172e" stroke="#26304f"/>
-     <text x="615" y="44" text-anchor="middle" font-weight="600">cars: vis + ghosts</text><text x="512" y="64" font-size="12">by car id; shooter seen 2.5 s;</text><text x="512" y="80" font-size="12">radar = all; ghost kept 30 s</text>
+     <text x="615" y="44" text-anchor="middle" font-weight="600">cars: vis + ghosts</text><text x="512" y="64" font-size="12">by car id; shooter seen 2.5 s;</text><text x="512" y="80" font-size="12">radar = far, LOS; ghost kept 30 s</text>
      <rect x="500" y="110" width="230" height="56" fill="#11172e" stroke="#26304f"/>
      <text x="615" y="134" text-anchor="middle" font-weight="600">sight grid, 100 u cells</text><text x="512" y="154" font-size="12">shots, fire, lava, ore, booms…</text>
      <rect x="500" y="186" width="230" height="70" fill="#11172e" stroke="#26304f"/>
@@ -529,7 +544,7 @@ unzip = inflateRaw(msg + 00 00 FF FF, finishFlush: Z_SYNC_FLUSH)</pre>
    <div>
     <h3>Planets: hidden, remembered, live</h3>
     <ul>
-     <li><b>Not known:</b> not drawn at all, not even its air glow. Its gravity still pulls real shots.</li>
+     <li><b>Not known:</b> not drawn at all, not even its air glow. Its gravity still pulls real shots. It becomes known when an eye comes within 2,000 of its surface, or when an enemy car on it is seen (by sight, radar or a revealing shot), so no ghost hangs in empty space.</li>
      <li><b>Known:</b> on discovery the planet's canvas is copied into a half-size <b>memory</b> canvas in its own colours, then covered with dark diagonal hatching (lines 60 %, rock 40 %), so old terrain never passes for live (a half-seen crater reads as old information, not a glitch).</li>
      <li><b>Live:</b> each known planet has a tile map, one pixel per 40-unit tile. A tile is live if an eye has a clear view of it; rock just under the surface (80 units) counts as the surface above it, deeper rock only near an eye. Each tile's strength moves toward seen or unseen at most 1 per <code>fade</code> (0.5 s), so tiles crossfade in time; the mask is grown by 2 tiles, then blurred by 0.8 px and scaled up smoothly, so the soft edge falls just outside the seen part and seen rock is fully opaque. The planet canvas is drawn through it into a live layer over the memory.</li>
      <li><b>Memory update:</b> fully seen tiles are clipped as rectangles and copied whole into memory (craters included). No alpha mixing, so repeated updates never leave see-through rings. Craters made out of sight show only when you look there again.</li>
@@ -546,8 +561,8 @@ unzip = inflateRaw(msg + 00 00 FF FF, finishFlush: Z_SYNC_FLUSH)</pre>
     <h3>Enemies and effects</h3>
     <ul>
      <li>Cars carry an <code>id</code> (their index at game start, same on all PCs), so seen sets and ghosts survive snapshot decoding, which builds new objects.</li>
-     <li>Unseen enemy cars are skipped; a <b>ghost</b> (copy of the car at the last seen spot) fades out over 30 s with its age. Team bars show last seen health with <code>?</code>.</li>
-     <li>Enemy shots, aim lines, lasers, fire, lava, steam and ore are drawn only inside the sight grid. Mines and beacons stay drawn once seen. Out-of-sight explosions draw a flash ring only.</li>
+     <li>Unseen enemy cars are skipped; a <b>ghost</b> (copy of the car at the last seen spot) fades out over 30 s with its age. It disappears at once when you look at its spot and the car is not there (it moved or died), or when the car dies while you watch it. Team bars show last seen health with <code>?</code>.</li>
+     <li>Enemy shots, aim lines, lasers, fire, lava, steam and ore are drawn only inside the sight grid. Mines and beacons stay drawn once seen. Ore (each piece has an <code>id</code>) is found only on a known planet, from half the distance cars are seen, with a clear view; once found it stays drawn, live, never as a ghost. Out-of-sight explosions draw a flash ring only.</li>
      <li>Firing reveals the shooter for 2.5 s: any enemy actor whose team has a shot younger than 0.3 s.</li>
     </ul>
    </div>
@@ -555,8 +570,8 @@ unzip = inflateRaw(msg + 00 00 FF FF, finishFlush: Z_SYNC_FLUSH)</pre>
     <h3>Lines, tools and bots</h3>
     <ul>
      <li><b>Prediction lines</b> (charged shot, satellite orbit) use <code>World.grav(x, y, skip)</code> with unknown planets skipped, and ignore their rock: the line can be wrong near a planet you have not found.</li>
-     <li><b>Star shell</b> lands as a light (entity list <code>lights</code>, replicated) that is an eye for its side, 800 units for 12 s. <b>Radar</b> adds a light flagged <code>radar</code>: every enemy car counts as seen for 4 s. Both exist only with fog on.</li>
-     <li><b>Bots</b>, all levels, read <code>Bot.K</code> instead of <code>Ents.cars</code> in every search, score and flight plan. Ghosts younger than 20 s are fake cars at the last seen spot, so a bot keeps shelling where it last saw you; the laser fires only at cars seen now. With no enemy known, a bot flies to the nearest planet its side has not found.</li>
+     <li><b>Star shell</b> lands as a light (entity list <code>lights</code>, replicated) that is an eye for its side, 800 units for 12 s. <b>Radar</b> adds a light flagged <code>radar</code> where the car stood: for 8 s it sees enemy cars (only cars) up to 9,000 units away in line of sight, with planets blocking only 0.6 of their usual circle, so it peeks a little over the horizon. Both exist only with fog on.</li>
+     <li><b>Bots</b>, all levels, read <code>Bot.K</code> instead of <code>Ents.cars</code> in every search, score and flight plan. Ghosts younger than 20 s are fake cars at the last seen spot, so a bot keeps shelling where it last saw you; the laser fires only at cars seen now. With no enemy known, a bot flies to the nearest planet its side has not found. In ore rush a bot fetches only ore its side has found (every side runs the ore search).</li>
     </ul>
     <p>Like any fog drawn only on the client, it can be bypassed with the browser's developer tools; filtering snapshots per player on the host would close that.</p>
    </div>

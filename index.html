@@ -11,6 +11,16 @@ canvas { display: block; }
 #menu h1 { margin: 0 0 20px; letter-spacing: 6px; color: #fd8; }
 #opts div { margin: 10px 0; }
 #opts span { display: inline-block; width: 90px; text-align: right; margin-right: 12px; }
+#opts { min-width: 440px; }
+#opts > div.r { display: grid; grid-template-columns: 90px 1fr; gap: 12px; align-items: center; margin: 8px 0; }
+#opts .r > span { width: auto; margin: 0; color: #9aa5c4; }
+#opts .seg { display: flex; flex-wrap: wrap; align-items: center; margin: 0; }
+.seg > button { flex: 1 1 auto; margin: 0; padding: 6px 8px; }
+.seg > button + button { border-left: none; }
+.seg > button:first-child { border-radius: 5px 0 0 5px; }
+.seg > button:last-of-type { border-radius: 0 5px 5px 0; }
+.seg > button:only-of-type { border-radius: 5px; }
+.seg > b { flex: none; margin-left: 10px; }
 button { font: inherit; background: #223; color: #cde; border: 1px solid #446; padding: 6px 14px; margin: 0 3px; cursor: pointer; }
 button.on { background: #fd8; color: #000; }
 #go { margin-top: 18px; padding: 8px 40px; background: #3a6; color: #fff; }
@@ -62,7 +72,11 @@ button.on:disabled { opacity: 1; }
 <script src="src/net.js"></script>
 <script src="src/chat.js"></script>
 <script src="src/bot.js"></script>
+<script src="src/botdbg.js"></script>
+<script src="src/spore.js"></script>
 <script src="src/main.js"></script>
+<script src="src/prof.js"></script>
 <script src="src/help.js"></script>
+<script src="src/touch.js"></script>
 </body>
 </html>

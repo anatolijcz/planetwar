@@ -3,11 +3,11 @@ const CFG = {
   G: 1,              // global pull mult
   drag: 0.25,        // air drag per sec at density 1 (earth)
   // planet types. r = [min,max] rock radius, gs = pull at surface, reachK = reach / r (pull fades to 0 there),
-  // air = atmosphere top / r (0 = none), dens = air density (drag, chutes, meteor burn), glow = air color
+  // air = atmosphere top / r (0 = none), dens = air density (drag, chutes, meteor burn), laser = x more laser loss in this air, glow = air color
   planetTypes: {
     earth: { r: [480, 680], gs: 450, reachK: 7.7, air: 1.2, dens: 1,    col: [122, 92, 60],   crust: [70, 140, 60],    glow: [110, 160, 255] },
     mars:  { r: [330, 480], gs: 330, reachK: 8,   air: 1.2, dens: 0.25, col: [150, 75, 50],   crust: [200, 115, 75],   glow: [235, 160, 130] },
-    venus: { r: [430, 640], gs: 430, reachK: 7.7, air: 1.3, dens: 4,    col: [125, 95, 60],   crust: [175, 140, 85],   glow: [235, 205, 130] },
+    venus: { r: [430, 640], gs: 430, reachK: 7.7, air: 1.3, dens: 4, laser: 7,    col: [125, 95, 60],   crust: [175, 140, 85],   glow: [235, 205, 130] },
     moon:  { r: [160, 300], gs: 220, reachK: 10,  air: 0,   dens: 0,    col: [105, 105, 110], crust: [165, 165, 170] },
     // gas giant: small rock core, air 3x core = ~3x earth size. Thick air crushes cars (gasDmg), nobody starts here
     gas:   { r: [600, 700], gs: 600, reachK: 10,  air: 3,   dens: 10,   col: [80, 62, 50],    crust: [110, 85, 65],    glow: [225, 165, 105], gas: true },
@@ -66,7 +66,8 @@ const CFG = {
   liftAcc: 800,      // lift thrust u/s^2 (surface pull ~400)
   liftMax: 260,      // engine can't push faster than this (escape speed ~630)
   liftTurn: 150,     // deg/s tilt with Left/Right in flight
-  botJet: { clear: 60, vmax: 230, brake: 160, k: 2.5, reserve: 2, landV: 45, maxT: 30 }, // bot lift flights: fly to clear u above target, cruise speed, brake u/s^2, steer gain, fuel s kept, landing speed, longest flight s
+  botTunnel: 50, // hard bot hide tunnel length, u
+  botJet: { clear: 60, vmax: 230, brake: 160, k: 2.5, reserve: 2, landV: 45, maxT: 30, rough: 0.35, roughDmg: [6, 20] }, // rough = easy bot: share of flights it lands too fast (3x landV), loses roughDmg hp // bot lift flights: fly to clear u above target, cruise speed, brake u/s^2, steer gain, fuel s kept, landing speed, longest flight s
   chuteDrag: 2.5,    // car chute drag (only in atmo)
   chuteLook: 150,    // chute opens when ground this close ahead and falling fast
   rcsAcc: 60,        // sat RCS thrust u/s^2
@@ -114,8 +115,9 @@ const CFG = {
     // napalm: Space in flight (or impact) -> split fire drops; drops stick as flames
     { name: 'Napalm',  blast: 15, dmg: 10, split: 40, spread: 0.4, splash: 0.65, sub: { name: 'Fire', fire: true } },
     // laser: Space = beam for time s, aim still works; straight, stops at rock (no dig), dps to cars hit
-    { name: 'Laser',   laser: true, time: 1, dps: 36, range: 3000 },
-    { name: 'Mine',    blast: 40, dmg: 45, mine: true, arm: 1.5, trig: 22, fuse: 0.3 },
+    { name: 'Laser',   laser: true, time: 1, dps: 45, range: 3000 },
+    // mine: Space in flight = splits into 3 smaller mines (spread rad), each sticks and arms where it lands
+    { name: 'Mine',    blast: 40, dmg: 45, mine: true, arm: 1.5, trig: 22, fuse: 0.3, split: 3, spread: 0.6, sub: { name: 'Mine', blast: 32, dmg: 35, mine: true, arm: 1.5, trig: 22, fuse: 0.3 } },
     // tools, turn goes on after them. drill: hold Space = bore straight tunnel (len u, r = width, speed u/s), harder rock = slower, less deep
     { name: 'Drill', drill: true, ammo: 3, len: 160, r: 11, speed: 140 },
     // concrete: charged lob, lands as a blob of hard rock (wall / plug / cover)
@@ -137,7 +139,7 @@ const CFG = {
     { name: 'Sat control', satCtl: true },
     // beacons mode only: thrown, sticks to ground, scores each round while standing. Any blast near kills it
     { name: 'Beacon', beacon: true, ammo: 1, speed: 0.8 },
-    // fog of war only (fogOnly): star shell = lob, where it lands a light shows r u around for life s. Radar = tool, every enemy car seen for radar s, ends turn
+    // fog of war only (fogOnly): star shell = lob, where it lands a light shows r u around for life s. Radar = tool, enemy cars up to radarR u in line of sight from the car (planets block only radarK of their circle: a bit over the horizon) seen for radar s, ends turn
     { name: 'Star shell', light: true, fogOnly: true, ammo: 2, r: 800, life: 12 },
     { name: 'Radar', radar: true, fogOnly: true, ammo: 1 },
     // tool, every car, always last: Space = done, end my turn now (like Enter)
@@ -167,6 +169,11 @@ const CFG = {
   },
   carBoom: { blast: 22, dmg: 20 },
   fireLife: 60,      // sec a flame burns
+  // spores (spore.js): rate = front steps per s by planet kind (front moves 1 cell per step), sync = s between host diffs
+  spore: { rate: { earth: 3, venus: 3, mars: 1.2, moon: 0.6, micro: 0.6 }, carDps: 1, carR: 10, kill: 4, fireR: 14, lavaR: 12, throwN: [3, 8], throwV: [60, 160], throwMin: 8, throwP: 0.5, regrow: 5, young: { k: 0.4, t: 30 }, // young: landed spore patch grows at rate*k for t s; blast under throwMin (shotgun pellet) throws none, others throw with chance throwP; killed gap: edges wait regrow s
+    mother: { span: 100, gap: 100, mature: 30, every: 15, pods: [1, 4], podV: [60, 520], hp: 60, cap: 20 },
+    bit: { name: 'Spore', spore: 1, blast: 0, dmg: 0 }, pod: { name: 'Spore pod', spore: 3, blast: 0, dmg: 0 }, // flying spores (shots): seed spread where they land
+    lose: 0.6, hazard: { chance: 0.2, at: [60, 240], seeds: [1, 3], grow: 90 }, seeds: [1, 3], seedSpread: 6, sync: 0.5 },
   fireR: 22,         // car this close to a flame burns
   fireDps: 2,        // HP per sec near a flame (lava 6)
   fallSafe: 220,     // landing speed with no damage
@@ -178,7 +185,7 @@ const CFG = {
   rtRound: 30,       // real time: s per round (king / beacon / ore points, random events)
   // fog of war: car sees car u (x up to 1 + altMax higher in air, full at alt u up), satellite sat, own shot in flight shot, beacon beacon.
   // cave = car under rock seen only this close. discover = planet surface this near an eye = known. reveal = shooter seen s. ghost = last seen spot kept s (bots aim at it ghostBot s). cell = sight grid u. radar s
-  fog: { car: 2600, alt: 500, altMax: 0.6, sat: 1500, shot: 300, beacon: 600, cave: 150, discover: 2000, reveal: 2.5, ghost: 30, ghostBot: 20, cell: 100, radar: 4, deep: 80, near: 200, fade: 0.5 }, // fade = s a tile takes to crossfade live <-> memory // deep = rock under seen surface shown live this deep, near = all rock this near an eye (tunnels)
+  fog: { car: 2600, alt: 500, altMax: 0.6, sat: 1500, shot: 300, beacon: 600, cave: 150, discover: 2000, reveal: 2.5, ghost: 30, ghostBot: 20, cell: 100, ore: 0.5, radar: 8, radarR: 9000, radarK: 0.6, deep: 80, near: 200, fade: 0.5 }, // fade = s a tile takes to crossfade live <-> memory // deep = rock under seen surface shown live this deep, near = all rock this near an eye (tunnels)
   zoomSpeed: 1.3,   // numpad +/- held: zoom x e^1.3 = ~3.7x per sec
   allTeams: [ { name: 'Red', col: '#e04040' }, { name: 'Blue', col: '#4080f0' },
               { name: 'Green', col: '#40c040' }, { name: 'Yellow', col: '#e0c030' },
@@ -191,7 +198,7 @@ const CFG = {
               { name: 'Steel', col: '#7090b0' }, { name: 'Lilac', col: '#c8a8f0' }, { name: 'Rust', col: '#c05020' }, { name: 'Ice', col: '#c0f0ff' } ], // up to 32 players (network)
   teams: [],         // filled at game start
   // intro menu choices, [default index]
-  menu: { players: [[1, 2, 3, 4, 5, 6, 8], 1], cars: [[1, 2, 4, 8, '10 pts', '20 pts', '30 pts'], 0], swap: [['on', 'off'], 0], planets: [[1, 2, 3, 4, 5, 6], 1], universe: [['small', 'medium', 'large'], 0], fog: [['off', 'on'], 0], mode: [['deathmatch', 'king', 'beacons', 'ore rush'], 0], time: [['5 min', '10 min', '15 min', '20 min', 'unlimited'], 4],
+  menu: { players: [[1, 2, 3, 4, 5, 6, 8], 1], cars: [[1, 2, 4, 8, '10 pts', '20 pts', '30 pts'], 0], swap: [['on', 'off'], 0], planets: [[1, 2, 3, 4, 5, 6], 1], universe: [['small', 'medium', 'large'], 0], fog: [['off', 'on'], 0], mode: [['deathmatch', 'king', 'beacons', 'ore rush', 'spore'], 0], time: [['5 min', '10 min', '15 min', '20 min', 'unlimited'], 4],
     sides: [['free', '2', '3', '4'], 1], turns: [['one by one', 'side at once', 'real time'], 0] }, // sides + turns: network lobby only. cars 'N pts' = car classes, squad bought for N pts. swap: may pick own car on turn
   // menu tooltips: tips[option][value], or [option]._ for all values
   tips: {
@@ -199,13 +206,14 @@ const CFG = {
     cars: { _: 'Every team gets this many standard cars, each with all weapons.',
       pts: 'Every team builds a squad of car classes (scout, trooper, engineer, artillery, battleship), each with its own kit, bought for this many points.',
       '10 pts': 'Small squads: 3-4 light cars, or a battleship + a scout.', '20 pts': 'Medium squads: 5-8 cars, room for a battleship or two.', '30 pts': 'Big squads: 8-12 cars, several heavy ones.' },
-    fog: { off: 'See the whole universe.', on: 'Fog of war: you see only near your cars and satellites, planets block the view. Far planets stay hidden till you come near, then you remember them as last seen. Star shell + Radar to look. Only with one person per PC.' },
+    fog: { off: 'See the whole universe.', on: 'Fog of war: you see only near your cars and satellites, planets block the view. Far planets stay hidden till you come near, then you remember them as last seen. Ore shows once found: planet known, then closer (half the car view distance). Star shell + Radar to look. Only with one person per PC.' },
     swap: { on: 'On your turn you may switch to another of your cars (C or click it) before moving or firing.', off: 'No switching: each turn you play the car the game gives you, in rotation.' },
     time: { _: 'Time limit. Time up: deathmatch = side with most health left wins; king, beacons, ore rush = most points (tie = most health).' },
     planets: { _: 'Rocky planets to fight on. With 2+ there may be a gas giant among them.' },
     universe: { small: 'Planets close together: the enemy is soon in range.', medium: 'More space between planets.',
       large: 'Planets far apart, each with its own gravity well. Camera starts close, F = see all.' },
-    mode: { deathmatch: 'Last side with cars left wins.', king: 'Gold planet: each round, +1 point to the team with most live cars on it.',
+    mode: { spore: 'Co-op: everyone against a green spore layer that grows over the planets and hurts cars. Blast, burn or melt it all. Lose at 60 % cover, all cars lost or time up.',
+      deathmatch: 'Last side with cars left wins.', king: 'Gold planet: each round, +1 point to the team with most live cars on it.',
       beacons: 'Place beacons: +1 point for each standing beacon every round.',
       'ore rush': 'Ore lies on other planets and in the rock. Carry it home to your treasury (battleship 3, artillery 2, others 1). Artillery and battleship shoot ore home with Cargo. Blow up an enemy treasury: its ore spills out. Store the target first or have most ore when time is up.' },
     sides: { free: 'Every player for themselves.', _: 'Players join sides and win together.' },
@@ -223,5 +231,13 @@ const CFG = {
   oreWinK: 0.65,     // win target = oreWinK x all ore / (sides + 1)
   orePick: 14,       // car body this close to loose ore picks it up
   vaultHp: 150, vaultBack: 3, vaultReach: 34,
+  laserAtt: 0.0008, // laser: energy lost per u per air (planet dens x (1 - height in its atmo)^2, densest low). Venus (laser x7): straight up out ~40 %, 20 deg ~13 %, along the ground 50 u ~38 %, 100 u ~14 %, 200 u ~2 %; Earth 200 u ~87 %; Mars ~97 %; no air = 100 %
+  homingMiss: [0.7, 50, 200], // easy bot homing: chance its target mark is off, by this many u (rocket steers wrong)
   kingScore: 5,     // king: points to win. +1 per round to team with most live cars on the gold planet
 };
+
+// weapon groups: number key n cycles through group n (weapons this car has). Weapon list is sorted into this order (bar too)
+CFG.groups = [['Lift engine', 'End turn'], ['Shell', 'Heavy', 'Cluster', 'Bouncer', 'Chute'], ['Rocket', 'Guided', 'Homing', 'Penetrator'], ['Laser', 'Shotgun'],
+  ['Napalm', 'EMP', 'Mine'], ['Drill', 'Concrete', 'Builder'], ['Satellite', 'Sat control', 'Star shell', 'Radar'], ['Beacon', 'Cargo', 'Drop ore']];
+for (const w of CFG.weapons) { const g = CFG.groups.findIndex(l => l.includes(w.name)); w.g = g + 1 || 9; w.go = g < 0 ? 0 : CFG.groups[g].indexOf(w.name); } // not listed = last
+CFG.weapons.sort((a, b) => a.g - b.g || a.go - b.go);

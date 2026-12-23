@@ -8,7 +8,7 @@ function hash(i, j) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-const BASALT = [70, 58, 54], MAGMA = [255, 90, 25], CONCRETE = [150, 150, 145];
+const BASALT = [70, 58, 54], MAGMA = [255, 90, 25], CONCRETE = [150, 150, 145], SPORE = [70, 200, 60];
 const REVEAL = [[3, 0], [-3, 0], [0, 3], [0, -3], [6, 0], [-6, 0], [0, 6], [0, -6], [4, 4], [-4, 4], [4, -4], [-4, -4]];
 
 function makePlanet(c) {
@@ -203,7 +203,7 @@ const World = {
     }
   },
 
-  // debug: show hidden magma (Ctrl+Alt+Shift+M), repaint all
+  // debug: show hidden magma (Ctrl+Alt+Shift+E), repaint all
   xrayToggle() { this.xray = !this.xray; for (const p of this.planets) this.paint(p, 0, 0, p.n, p.n); return this.xray; },
 
   // texture into image, only dirty rect
@@ -218,13 +218,13 @@ const World = {
       const edge = i < 2 || !m[k - 2] || i >= n - 2 || !m[k + 2] || j < 2 || !m[k - 2 * n] || j >= n - 2 || !m[k + 2 * n];
       const mag = p.g[k] === 4 && this.open(p, i, j); // magma shows only near air (dig to find it)
       if (this.xray && p.g[k] === 4 && !mag) { const s = (i + j) >> 2 & 1 ? 1 : 0.75; d[o] = 255 * s; d[o + 1] = 230 * s; d[o + 2] = 60 * s; d[o + 3] = 255; continue; } // debug: hidden magma, yellow stripes
-      const c = p.g[k] === 1 ? p.crust : p.g[k] === 3 ? BASALT : p.g[k] === 5 ? CONCRETE : mag ? MAGMA : p.col; // 1 = grass, 2 = scorched, 3 = volcano rock, 5 = concrete
+      const c = p.g[k] === 1 ? p.crust : p.g[k] === 6 ? SPORE : p.g[k] === 3 ? BASALT : p.g[k] === 5 ? CONCRETE : mag ? MAGMA : p.col; // 1 = grass, 2 = scorched, 3 = volcano rock, 5 = concrete, 6 = spores
       const deep = Math.pow(Math.max(0, 1 - Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / p.r), CFG.hardPow); // 0 surface .. 1 core, by depth
       let s = (1 - deep * 0.45) * (0.82 + 0.12 * hash(i >> 3, j >> 3) + 0.1 * hash(i, j));
       if (p.g[k] === 2) s *= 0.6 + 0.15 * hash(i >> 1, j >> 1);
       if (mag) s = 0.75 + 0.25 * hash(i >> 1, j >> 1); // magma glows, no depth dark
       else if (p.g[k] === 5) s = 0.8 + 0.12 * hash(i >> 2, j >> 2); // concrete: flat gray blocks
-      else if (edge && p.g[k] !== 1) s *= 0.7; // dark crater rim
+      else if (edge && p.g[k] !== 1 && p.g[k] !== 6) s *= 0.7; // dark crater rim
       d[o] = c[0] * s; d[o + 1] = c[1] * s; d[o + 2] = c[2] * s; d[o + 3] = 255;
     }
     p.cx.putImageData(p.img, 0, 0, x0, y0, x1 - x0, y1 - y0);
@@ -302,6 +302,17 @@ const World = {
     for (const p of this.planets) if (p.air && Math.hypot(p.x - x, p.y - y) < p.r * p.air) d += p.dens;
     return d;
   },
+  // laser air: density falls from planet base radius to 0 at atmosphere top (hills = thinner air)
+  thick(x, y) {
+    let d = 0;
+    for (const p of this.planets) {
+      if (!p.air) continue;
+      const dist = Math.hypot(p.x - x, p.y - y), top = p.r * p.air;
+      if (dist >= top) continue;
+      const h = Math.max(0, (dist - p.r) / (top - p.r)); d += p.dens * (p.laser || 1) * (1 - h) * (1 - h);
+    }
+    return d;
+  },
   inGas(x, y) { return this.planets.some(p => p.gas && Math.hypot(p.x - x, p.y - y) < p.r * p.air); },
 
   // outside play box (planets bbox scaled by worldBox) = lost
@@ -343,6 +354,7 @@ const World = {
       else for (let r = want + 0.5; r <= h[s] + 1; r += 0.5) { const c = cell(a, r); if (c >= 0) { p.m[c] = 0; p.g[c] = 0; } }
     }
     this.paint(p, 0, 0, n, n);
+    if (p.spN) Spore.fix(p, 0, 0, n, n); // quake: shaved spores gone, covered ones die
   },
 
   // dig hole. hard rock = smaller hole (offset * hardness vs size).
@@ -364,6 +376,7 @@ const World = {
         p.m[k] = v; p.g[k] = 5;
       }
       this.paint(p, x0 - 3, y0 - 3, x1 + 3, y1 + 3);
+      if (p.spN) Spore.fix(p, x0 - 2, y0 - 2, x1 + 2, y1 + 2); // concrete on spores: they die
     }
   },
 
@@ -397,6 +410,7 @@ const World = {
         else if (scorch && p.g[k] !== 4 && p.g[k] !== 5) p.g[k] = 2; // magma, concrete stay
       }
       this.paint(p, x0 - 8, y0 - 8, x1 + 8, y1 + 8); // 8: magma reveal reach
+      if (p.spN) Spore.fix(p, x0 - 2, y0 - 2, x1 + 2, y1 + 2); // spores: gone ones out, edge ones grow on new ground
       if (Net.role !== 'client') this.loose(p, x0, y0, x1, y1);
       if (mc >= CFG.breachCells) breach = { p, x: p.ox + mx / mc + 0.5, y: p.oy + my / mc + 0.5 };
     }
@@ -440,7 +454,7 @@ const World = {
     for (const k of cells) {
       if (f) {
         const q = ((k / n | 0) - y0) * w + k % n - x0;
-        f.v[q] = m[k]; f.g[q] = p.g[k];
+        f.v[q] = m[k]; f.g[q] = p.g[k] === 6 ? 2 : p.g[k]; // falling rock: spores die
         for (let b = 0; b < 4; b++) img.data[q * 4 + b] = d[k * 4 + b];
       }
       m[k] = 0; p.g[k] = 0;
@@ -455,6 +469,7 @@ const World = {
       Ents.falls.push(f);
     }
     this.paint(p, x0 - 3, y0 - 3, x1 + 3, y1 + 3);
+    if (p.spN) Spore.fix(p, x0 - 2, y0 - 2, x1 + 2, y1 + 2); // loose rock: its spores gone
   },
 
   // falling piece i lands at X,Y (whole u): back into whatever planet is there. X null = gone. avoid like fill
@@ -473,6 +488,6 @@ const World = {
       const k = j2 * p.n + i2;
       if (!p.m[k]) { p.m[k] = f.v[q]; p.g[k] = f.g[q]; dirty.add(p); }
     }
-    for (const p of dirty) this.paint(p, X - p.ox - 3, Y - p.oy - 3, X - p.ox + f.w + 3, Y - p.oy + f.h + 3);
+    for (const p of dirty) { this.paint(p, X - p.ox - 3, Y - p.oy - 3, X - p.ox + f.w + 3, Y - p.oy + f.h + 3); if (p.spN) Spore.fix(p, X - p.ox - 2, Y - p.oy - 2, X - p.ox + f.w + 2, Y - p.oy + f.h + 2); } // landed rock on spores: they die
   },
 };
