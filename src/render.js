@@ -798,7 +798,7 @@ const Render = {
     if (G.paused) {
       c.fillStyle = 'rgba(0,0,0,0.45)'; c.fillRect(0, 0, W, H);
       c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = '48px monospace'; c.fillText('PAUSED', W / 2, H / 2);
-      c.font = '18px monospace'; c.fillText(Net.role === 'client' ? 'host paused the game' : 'P = continue', W / 2, H / 2 + 34);
+      c.font = '18px monospace'; c.fillText(Net.role === 'client' ? 'host paused the game' : Pad.on ? 'PLAY = continue' : 'P = continue', W / 2, H / 2 + 34);
       c.font = '16px monospace'; c.textAlign = 'left';
     }
     if (G.quitT && performance.now() - G.quitT < 2000) {

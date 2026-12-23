@@ -17,7 +17,7 @@ const Pad = {
     // [id, label, key, code, right, bottom] in vmin; Up Down on top, Left Right under them
     const B = [['tbU', '\u25B2', 'ArrowUp', 'ArrowUp', 20, 20], ['tbD', '\u25BC', 'ArrowDown', 'ArrowDown', 3, 20],
       ['tbL', '\u25C0', 'ArrowLeft', 'ArrowLeft', 20, 3], ['tbR', '\u25B6', 'ArrowRight', 'ArrowRight', 3, 3], ['tbSp', 'SPACE', ' ', 'Space'],
-      ['tbF', 'VIEW', 'f', 'KeyF', 3, 37, 1], ['tbE', 'EXIT', 'Escape', 'Escape', 20, 37, 1]]; // VIEW = F (universe / planet / car), EXIT = Esc (twice = menu)
+      ['tbF', 'VIEW', 'f', 'KeyF', 3, 37, 1], ['tbE', 'EXIT', 'Escape', 'Escape', 20, 37, 1], ['tbP', 'PAUSE', 'p', 'KeyP', 3, 50, 1]]; // VIEW = F (universe / planet / car), EXIT = Esc (twice = menu), PAUSE = P
     this.btns = B.map(([id, t, key, code, r, b, sm]) => {
       const e = document.createElement('button');
       e.id = id; e.className = 'tb' + (r !== undefined ? ' ar' : '') + (sm ? ' sm' : ''); e.textContent = t;
@@ -37,6 +37,7 @@ const Pad = {
       for (const e of this.btns) if (e.style.display !== show) e.style.display = show;
       const t = show === 'block' && G.cur && Render.bar ? Render.bar.y1 + 8 + 'px' : ''; // sound + help buttons: under the weapon bar
       this.fitMenu();
+      const pb = document.getElementById('tbP'), pt = G.paused ? 'PLAY' : 'PAUSE'; if (pb && pb.textContent !== pt) pb.textContent = pt;
       for (const id of ['snd', 'hlp']) { const e = document.getElementById(id); if (e && e.style.top !== t) e.style.top = t; }
     }, 200);
   },
